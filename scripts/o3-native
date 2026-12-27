@@ -544,7 +544,7 @@ desktop_run() {
   bt_start >> "$DLOG" 2>&1
   fp_start >> "$DLOG" 2>&1
   cam_start >> "$DLOG" 2>&1
-  ai_start qwen35-4b-q4 cpu 6 >> "$DLOG" 2>&1
+  if [ -f "$BASE/.ai_autostart" ]; then ai_start qwen35-4b-q4 cpu 6 >> "$DLOG" 2>&1; else echo "ai: autostart disabled (touch $BASE/.ai_autostart to enable)" >> "$DLOG"; fi
   desktop_backlight &
   # unshare -m: the session gets a private mount namespace (its own /dev/shm tmpfs).
   chroot "$R" /usr/bin/unshare -m /usr/local/bin/o3-drm-session >> "$DLOG" 2>&1
