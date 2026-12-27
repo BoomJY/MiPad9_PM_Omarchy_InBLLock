@@ -1,0 +1,36 @@
+﻿#!/usr/bin/env bash
+# Toggle the panel on/off (XF86PowerOff, Super+Shift+L).
+# Backlight-only (never DPMS off, which leaves the DSI panel uninitialized on this driver).
+# Also temporarily switches o3-powerd to power-saver while screen is off and restores on wake.
+set -u
+BL=/sys/class/backlight/panel0-backlight/brightness
+SAVED=/tmp/o3_saved_brightness
+SAVED_PROF=/tmp/o3_saved_power_profile
+STATE=/tmp/o3_screen_state
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export PATH="/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin:${PATH:-}"
+
+cur=$(cat "$BL" 2>/dev/null || echo 0)
+if [ "$cur" -gt 0 ] 2>/dev/null; then
+  echo "$cur" > "$SAVED"
+  if command -v powerprofilesctl >/dev/null 2>&1; then
+    prev=$(powerprofilesctl get 2>/dev/null || true)
+    [ -n "$prev" ] && echo "$prev" > "$SAVED_PROF"
+    powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
+  fi
+  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell lock lock >/dev/null 2>&1 &
+  sleep 0.15
+  echo 0 > "$BL" 2>/dev/null
+  echo off > "$STATE"
+else
+  val=$(cat "$SAVED" 2>/dev/null || echo 0)
+  [ "$val" -gt 0 ] 2>/dev/null || val=2400
+  if [ -f "$SAVED_PROF" ] && command -v powerprofilesctl >/dev/null 2>&1; then
+    prev=$(cat "$SAVED_PROF" 2>/dev/null || echo balanced)
+    powerprofilesctl apply-temp "$prev" >/dev/null 2>&1 || true
+    rm -f "$SAVED_PROF"
+  fi
+  echo "$val" > "$BL" 2>/dev/null
+  echo on > "$STATE"
+fi

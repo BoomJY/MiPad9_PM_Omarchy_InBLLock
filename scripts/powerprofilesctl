@@ -1,0 +1,63 @@
+﻿#!/usr/bin/env python3
+"""Drop-in powerprofilesctl shim backed by o3-powerd (/run/o3-power/ctl.sock)."""
+import socket
+import sys
+
+SOCK_PATH = "/run/o3-power/ctl.sock"
+
+
+def rpc(cmd: str) -> str:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3.0)
+    try:
+        s.connect(SOCK_PATH)
+        s.sendall((cmd + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            b = s.recv(4096)
+            if not b:
+                break
+            chunks.append(b)
+        return b"".join(chunks).decode("utf-8", errors="replace").strip()
+    finally:
+        s.close()
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args or args[0] == "list":
+        res = rpc("list")
+        if res.startswith("OK\n"):
+            print(res[3:])
+            return 0
+        print(res, file=sys.stderr)
+        return 1
+    if args[0] == "get":
+        res = rpc("get")
+        if res.startswith("OK "):
+            print(res[3:])
+            return 0
+        print(res, file=sys.stderr)
+        return 1
+    if args[0] == "set" and len(args) == 2:
+        res = rpc(f"set {args[1]}")
+        if res.startswith("OK "):
+            return 0
+        print(res, file=sys.stderr)
+        return 1
+    if args[0] == "apply-temp" and len(args) == 2:
+        res = rpc(f"apply-temp {args[1]}")
+        if res.startswith("OK "):
+            return 0
+        print(res, file=sys.stderr)
+        return 1
+    print("Usage: powerprofilesctl [list|get|set <power-saver|balanced|performance>]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as exc:
+        print(f"o3-powerd unavailable: {exc}", file=sys.stderr)
+        sys.exit(1)

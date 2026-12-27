@@ -15,12 +15,13 @@
   - 存储：`/data` 剩余 **`369 GB`**。
 - **已验证并在线的子系统（切勿破坏）**：
   - 桌面容器：`/data/local/omarchy/rootfs`（`rootfs.img` loop 挂载），主控脚本 `/data/local/omarchy/o3-native`（注：`/data/local/tmp/o3-native.sh` 是旧版，勿混用！）。
-  - `audio`（`o3_aidl_audio_sink` :4714 + PipeWire）、`mic`（`o3_aidl_audio_source` :4715）、`cam`（`o3_cam_bridge`）、`bt`（`o3_aidl_bt_bridge` :4716 + `o3-bluez-shim`）、`fp`（`o3_aidl_fp_bridge`）、`venus`（`virgl_test_server`）、`mihomo`（代理 `127.0.0.1:7890`，UI `http://127.0.0.1:9090/ui/`）、`NetworkManager`（`auth-polkit=false`）、`quickshell` 状态栏、`wechat-bin`、屏保（`150s`）。
-  - 当前本地 AI：`llama-server` (`1.2.0-dev`, commit `5090ef2`，**已原生支持 `qwen35`、`qwen35moe`、`gemma4`**)，正运行 **`Qwen3.5-4B Q4_K_M` CPU SME2**（`taskset 3f0 -t 6 -ctx 8192`，`PID=7568`，监听 `127.0.0.1:8080`，`RSS=4.73 GiB`，`MemAvailable ≈ 5.5–6.2 GiB`）。另保留 `models/qwen35-9b/`（`5.68 GB`）与 `models/qwen4/`（`20 GB`）未删。
+  - `audio`（`o3_aidl_audio_sink` :4714 + PipeWire）、`mic`（`o3_aidl_audio_source` :4715）、`cam`（`o3_cam_bridge`）、`bt`（`o3_aidl_bt_bridge` :4716 + `o3-bluez-shim`）、`fp`（`o3_aidl_fp_bridge`）、`venus`（`virgl_test_server`）、**`FlClash 0.9.7` (`FlClashCore` `127.0.0.1:7890`，控制 API `:9090`，已替代旧 mihomo 并固定于顶栏托盘)**、`o3-powerd`（电源档位守护进程，`/run/o3-power/ctl.sock`）、`NetworkManager`（`auth-polkit=false`）、`quickshell` 状态栏、`wechat-bin`、屏保（`150s`）。
+  - 当前本地 AI：`llama-server` (`1.2.0-dev`, commit `5090ef2`，**已原生支持 `qwen35`、`qwen35moe`、`gemma4`**)，**默认停止（节能省内存）**，自启需执行 `touch /data/local/omarchy/.ai_autostart`；按需可手动运行 `Qwen3.5-4B Q4_K_M` CPU SME2（`taskset 3f0 -t 6 -ctx 8192`，`RSS=4.73 GiB`，`MemAvailable ≈ 5.5–6.2 GiB`）。另保留 `models/qwen35-9b/`（`5.68 GB`）与 `models/qwen4/`（`20 GB`）未删。
   - **一键双系统切换已就绪**：
-    - **Omarchy → Android**：顶栏右上角电源键旁 **`o3.android`** 图标一键点击（运行 `o3-exit`），或应用启动器搜 `切回 Android`。
+    - **Omarchy → Android**：顶栏右上角电源键旁 **`o3.android`** 按钮（4 秒内**二次点击确认** `再点确认` 后运行 `o3-exit`），或应用启动器搜 `切回 Android`。
     - **Android → Omarchy**：桌面图标 **`Omarchy`**（`com.o3lab.switcher`，源码 `out/omarchy_switcher/`，已安装；首次点击若弹出 root 授权弹窗点“允许”即可）。
-  - **Hyprland 启动器**：已将 `/data/local/omarchy/rootfs/usr/local/bin/o3-hypr-launch` 改为 `exec /usr/bin/start-hyprland -- "$@"`（并在 `o3-native desktop_stop` 同步结束 `start-hyprland`），消除未使用 `start-hyprland` 的警告。
+  - **Hyprland 启动器**：已将 `/data/local/omarchy/rootfs/usr/local/bin/o3-hypr-launch` 改为 `exec /usr/bin/start-hyprland -- "$@"`（并在 `o3-native desktop_stop` 同步结束 `start-hyprland`），消除未使用 `start-hyprland` 的警告；`looknfeel.lua` 关闭多帧动画/后台压暗混合，`input.lua` 调 `scroll_factor=1.0`。
+  - **电源管理**：`o3-powerd` + `/usr/local/bin/powerprofilesctl` 兼容层已接入顶栏电池面板，支持 `performance / balanced / power-saver`（控制 CPU `xres/pl` & `hispeed_load`、`gpufreq_core/dynamic/policy_index`、`iw` Wi-Fi 省电）；熄屏 `o3-screen-toggle` 会临时切 `power-saver` 亮屏恢复。`mi_thermald` 始终保持启用，快充发热会由内核温控自动限制高频。
 
 ---
 
@@ -84,10 +85,10 @@ su -c '/data/local/omarchy/o3-native ai-start'    # ai-stop | ai-status
 | 模型键 | HuggingFace 仓库 | 实际约大小 | 最低可用内存保护 | 定位 |
 | --- | --- | --- | --- | --- |
 | `qwen4`（已装） | 现有 `models/qwen4/` | `20 GB` 分片 | `9.2 GiB` | 现有基线（`tg64=12.61 t/s` Vulkan） |
-| `qwen35-9b-q4`（**已装/当前在线**） | `unsloth/Qwen3.5-9B-GGUF` | **`5.68 GB`** | `7.2 GiB` | **首选主力**（实测 **CPU SME2 `taskset 3f0 -t 6`: `pp256=73.80 / tg64=10.00 t/s`**，优于 Vulkan `63.03 / 9.70` 与混跑 `1.08–1.73`） |
+| `qwen35-9b-q4`（已装） | `unsloth/Qwen3.5-9B-GGUF` | **`5.68 GB`** | `7.2 GiB` | **首选主力**（实测 **CPU SME2 `taskset 3f0 -t 6`: `pp256=73.80 / tg64=10.00 t/s`**，优于 Vulkan `63.03 / 9.70` 与混跑 `1.08–1.73`） |
 | `qwen35-9b-q6` | `unsloth/Qwen3.5-9B-GGUF` | `~8.0–8.5 GB` | `9.8 GiB` | 高精度 9B（内存偏紧） |
 | `qwen35-4b-q8` | `unsloth/Qwen3.5-4B-GGUF` | `~4.9 GB` | `6.5 GiB` | **轻量常驻 / Agent 接口** |
-| `qwen35-4b-q4`（**已装/当前在线**） | `unsloth/Qwen3.5-4B-GGUF` | **`2.74 GB`** | `4.5 GiB` | **日用极速常驻**（实测 **CPU SME2 `taskset 3f0 -t 6`: `pp256=114.67 / tg64=17.63 t/s`**，在线 `17.75 t/s`） |
+| `qwen35-4b-q4`（已装，默认不自动启动） | `unsloth/Qwen3.5-4B-GGUF` | **`2.74 GB`** | `4.5 GiB` | **日用极速常驻**（实测 **CPU SME2 `taskset 3f0 -t 6`: `pp256=114.67 / tg64=17.63 t/s`**，在线 `17.75 t/s`） |
 | `gemma4-12b-q4` | `unsloth/gemma-4-12b-it-GGUF` | `~7.3 GB` | `9.0 GiB` | 多模态看图/文档（配 `--with-mmproj`） |
 | `gemma4-e4b-q4` | `unsloth/gemma-4-E4B-it-GGUF` | `~3.5–5.0 GB` | `5.5 GiB` | 轻量多模态 |
 | `gemma4-e4b-litert` | `litert-community/gemma-4-E4B-it-litert-lm` | **`3.66 GB`** | — | 实测 **LiteRT v2.4.0** Arm Vulkan ML (`Mali-G2-Ultra NX`) |

@@ -8,7 +8,7 @@
 - **持久化与安全防爆**：
   - `start_llama_server.sh` 切换至冠军 `vulkan + dio` 参数并加入 `MemAvailable >= 9.0 GiB` 拒绝启动保护；`o3-native` 默认 `ai_start qwen4 vulkan 4` 并为 `mic_start` 增加 3 次重试；更新 `o3-local-ai.sh`、`opencode.json`、`defaults/local-model` 及 `/usr/local/bin/omarchy-models`（仅保留 `o3-qwen4-35b-a3b`）。
   - 实测在线 HTTP：冷首条 `pp=27@3.67 t/s, tg=96@8.63 t/s`；热第二条 `pp=22@12.60 t/s, tg=64@10.76 t/s`；`llama-server RSS = 9.28 GiB`，`MemAvailable = 1.80 GiB`，`SwapFree = 15.97 / 16.0 GiB`（几乎零 swap）。
-  - 全子系统在线：`desktop (4566)`、`audio (4849)`、`mic (23705)`、`cam (6187)`、`bt (5092/5248)`、`fp (5113)`、`ai (23774)`、`mihomo (9098)`。
+  - 全子系统在线：`desktop (4566)`、`audio (4849)`、`mic (23705)`、`cam (6187)`、`bt (5092/5248)`、`fp (5113)`、`ai (23774)`、`FlClash (替代旧 mihomo)`。
 - **关于 "200 TOPS" 未跑满的客观原因**：① `llama.cpp` 仅走 CPU（SME2）或 Mali Vulkan，**无 XRING O3 私有 NPU 后端**（也未使用 `VK_ARM_tensors`/`data_graph`）；② 厂商 NPU 编译器面向静态图，不支持 `Qwen4` 动态 MoE 路由 + `IQ1_S` + `engram` 查表；③ 单并发 decode（`batch=1`）瓶颈在**内存带宽**而非峰值算力（200 TOPS 主要针对 INT4/INT8 NPU prefill 或批量任务）。后续潜在提速点在于 `llama.cpp` 启用 `blk.40.nextn.*`（MTP 投机解码）。
 ### 11.28 XRING O3 4-CU NPU 实机打通（`libxnumd.so` + `libxnnl.so`）+ MTP 实测 + 推理框架与模型选型评估（2026-12-27）
 - **重大突破：用户态直接拉起真实 XRING O3 NPU 硬件并完成算子数值核验与算力实测**
@@ -100,4 +100,4 @@
   - **Android → Omarchy**：构建并签名轻量化启动 APK [OmarchySwitch.apk](../android_switcher/OmarchySwitch.apk)（`com.o3lab.switcher`，`12.7 KB`，无 WebView/VNC 冗余），已在 Android 侧 `pm install -r` 安装成功；点击桌面 `Omarchy` 图标执行 `su -c '/data/local/omarchy/o3-native start && /data/local/omarchy/o3-native desktop start'`。
 - **`start-hyprland` 警告修复**：
   - `/data/local/omarchy/rootfs/usr/local/bin/o3-hypr-launch` 由 `exec /usr/bin/Hyprland "$@"` 改为 `exec /usr/bin/start-hyprland -- "$@"`（备份 `.bak`）。
-  - `/data/local/omarchy/o3-native` 的 `desktop_stop()` 同步增加 `pkill -9 -x start-hyprland`（备份 `.bak-pre-sh`），防崩溃重启循环；重启验证 `start-hyprland --` (`PID=7859`) → `Hyprland --watchdog-fd 4` (`PID=7870`) 正常运行，`quickshell`/`audio`/`mic`/`cam`/`bt`/`fp`/`mihomo`/`llama-server` 全量在线。
+  - `/data/local/omarchy/o3-native` 的 `desktop_stop()` 同步增加 `pkill -9 -x start-hyprland`（备份 `.bak-pre-sh`），防崩溃重启循环；重启验证 `start-hyprland --` (`PID=7859`) → `Hyprland --watchdog-fd 4` (`PID=7870`) 正常运行，`quickshell`/`audio`/`mic`/`cam`/`bt`/`fp`/`FlClash`/`llama-server` 全量在线。

@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -29,10 +29,11 @@
 flowchart LR
     A["Android 17 (Locked BL)<br/>KernelSU 临时 Root"] -- "点击桌面 Omarchy 图标<br/>(OmarchySwitch.apk)" --> B["o3-native desktop_start<br/>setsid + cgroup 逃逸"]
     B -- "暂停 zygote / SF / HWC<br/>接管 /dev/dri/card0" --> C["start-hyprland<br/>Hyprland v0.57.2 (120Hz)"]
-    C --> D["Omarchy v4.6.3 桌面<br/>quickshell · wechat · mihomo"]
+    C --> D["Omarchy v4.6.3 桌面<br/>quickshell · wechat · FlClash"]
     C --> E["AIDL & PipeWire 桥接<br/>扬声器 · 麦克风 · 蓝牙 · 指纹 · 摄像头"]
+    C --> G["电源管理 o3-powerd<br/>power-saver · balanced · performance"]
     C --> F["本地 AI 推理<br/>llama.cpp (SME2/Vulkan) &<br/>独立 o3_npu_llm_fast (4-CU NPU)"]
-    D -- "顶栏 Android 按钮<br/>(o3.android → o3-exit)" --> A
+    D -- "顶栏 Android 按钮 (二次确认)<br/>o3.android → o3-exit" --> A
 ```
 
 ---
@@ -47,7 +48,7 @@ flowchart LR
 | **系统与权限** | Android 17 (API 37)，Locked BL 下**需自行启用临时 root（KernelSU）** |
 | **内存与存储** | `MemTotal ≈ 15 GiB`（建议模型占用 `≤ 7–10 GB`）；`/data` 剩余 **`≥ 60 GB`** |
 | **容器镜像** | 需自备并置于 `/data/local/omarchy/rootfs.img`（挂载至 `/data/local/omarchy/rootfs`） |
-| **网络代理（可选）** | 如需容器内访问外网或拉取模型，可自备 `mihomo`（默认 `127.0.0.1:7890`，面板 `:9090/ui/`） |
+| **网络代理（可选）** | 推荐 **FlClash `0.9.7` (ARM64)**（自带 `FlClashCore`，混合端口 `127.0.0.1:7890` / 控制 API `:9090`，固定于顶栏系统托盘）；也可自行使用 `mihomo` |
 
 ### PC 端
 - **一键部署 Release 包**：仅需 **`adb`**（Android Platform Tools）；如需下载模型脚本另需 **`python3`**。
@@ -57,7 +58,7 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.0.0**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.0.zip`** 并解压（内含已签名的 **`OmarchySwitch.apk`** 与全套脚本）。
+1. 前往 [**Releases · v1.0.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.2.zip`** 并解压（内含已签名的 **`OmarchySwitch.apk`** 与全套脚本）。
 2. 连接开启了临时 root 的平板并执行一键安装脚本：
 
 ```powershell
@@ -97,8 +98,9 @@ chmod +x scripts/install.sh
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`、`start-hyprland` 看门狗拉起（无警告）、触摸/键盘/屏保 `150s` / `wechat-bin` |
 | 扬声器 & 麦克风 | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
 | 蓝牙 / 指纹 / 摄像头 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
-| 顶栏状态插件 | ✅ | `o3.android`（一键切回 Android）、`o3.proxy`（Mihomo）、`o3.camera`（摄像头状态） |
-| Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（`o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
+| 顶栏状态插件 | ✅ | `o3.android`（二次确认切回 Android）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
+| 电源管理 | ✅ | `o3-powerd` + `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 三档与熄屏自动省电（`o3-screen-toggle`） |
+| Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
 | 本地 AI（`llama.cpp`） | ✅ | `1.2.0-dev` (`5090ef2`)，原生支持 `qwen35`、`qwen35moe`、`gemma4` |
 | 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`），`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000` |
 
@@ -140,7 +142,9 @@ chmod +x scripts/install.sh
 - **👆 跟手性与自动亮度**：触控/触控板跟手性调校、自动亮度（环境光传感器联动背光）目前**仍在持续优化适配中**；当前可通过 `o3-native desktop brightness <0-4095>` 或顶栏亮度调节手动控制。
 - **🌐 Wi-Fi 冲突已修复**：早期版本切回 Omarchy 时可能同时存在 `NetworkManager` 与 `vendor wpa_supplicant` 导致断网（浏览器视频无法加载），最新 `main`（`e3cbbc9`）已在 `wifi_start()` 中修复。
 - **🤖 `Qwen3.5` 首字提速**：默认开启思考模式，调用 API 时加 `"chat_template_kwargs": {"enable_thinking": false}` 可直接秒出正文 `content`。
-- **⏱️ 切换耗时提示**：目前 Android → Omarchy 串行拉起全部桥接与 `llama-server` 约 `25–35s`，后续版本将改为并行/按需启动提速。
+- **⏱️ 切换耗时提示**：目前 Android → Omarchy 串行拉起全部基础桥接约 `25–35s`；本地 AI 已改为**按需自启**（默认不拉起以节省内存，`touch /data/local/omarchy/.ai_autostart` 可开启自启）。
+- **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。 
+- **🛡️ 二次确认切换**：顶栏 `Android` 按钮需在 4 秒内连点两次（第一次变为 `再点确认`）才会退出桌面，防止误触切回。
 
 ---
 
@@ -149,8 +153,10 @@ chmod +x scripts/install.sh
 ### ✅ 已完成（v1.0）
 - [x] Direct-DRM Omarchy `v4.6.3` 裸金属运行与 `start-hyprland` 集成
 - [x] 扬声器 / 麦克风 / 蓝牙 / 指纹 / 摄像头 AIDL & PipeWire 桥接
-- [x] Android ↔ Omarchy 双向一键切换（`OmarchySwitch.apk` + `o3.android` 顶栏按钮）
+- [x] Android ↔ Omarchy 双向一键切换（`OmarchySwitch.apk` + `o3.android` 顶栏二次确认按钮）
 - [x] `wifi_start()` 修复 `NetworkManager` 与重复 `wpa_supplicant` 冲突
+- [x] 电源管理 `o3-powerd`（三档模式 + 熄屏省电）与 `FlClash 0.9.7` 顶栏托盘固定
+- [x] 低延迟 Hyprland 配置（关闭动画/压暗混合，`scroll_factor=1.0`）与 `o3-shell` 重复手势进程清理
 - [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
 
 ### 🚧 下一版本计划（v1.1 — 持续优化中）

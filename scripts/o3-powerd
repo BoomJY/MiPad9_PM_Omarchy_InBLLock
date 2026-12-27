@@ -1,0 +1,186 @@
+﻿#!/usr/bin/env python3
+"""Lightweight root power-profile daemon for Xiaomi Pad 9 Pro Max (XRING O3).
+
+Listens on /run/o3-power/ctl.sock (0660 root:users) so non-root clients
+(powerprofilesctl / Omarchy top-bar battery panel) can safely switch between
+power-saver, balanced, and performance without sudoers or systemd.
+Never disables mi_thermald or silicon thermal trip points.
+"""
+import os
+import signal
+import socket
+import subprocess
+import sys
+
+SOCK_DIR = "/run/o3-power"
+SOCK_PATH = os.path.join(SOCK_DIR, "ctl.sock")
+STATE_DIR = "/var/lib/o3-power"
+STATE_FILE = os.path.join(STATE_DIR, "profile")
+LOG_FILE = "/run/o3-logs/powerd.log"
+
+PROFILES = {
+    "power-saver": {
+        "gpu_policy": "0",
+        "pl": "0",
+        "hispeed_load": {"policy0": "95", "policy4": "95", "policy8": "98"},
+        "wifi_ps": "on",
+    },
+    "balanced": {
+        "gpu_policy": "0",
+        "pl": "1",
+        "hispeed_load": {"policy0": "90", "policy4": "90", "policy8": "95"},
+        "wifi_ps": "off",
+    },
+    "performance": {
+        "gpu_policy": "1",
+        "pl": "1",
+        "hispeed_load": {"policy0": "75", "policy4": "75", "policy8": "85"},
+        "wifi_ps": "off",
+    },
+}
+
+current_profile = "balanced"
+running = True
+
+
+def log(msg: str) -> None:
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(f"[o3-powerd] {msg}\n")
+    except OSError:
+        pass
+
+
+def write_sysfs(path: str, val: str) -> bool:
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(val + "\n")
+        return True
+    except OSError as exc:
+        log(f"skip {path}={val}: {exc}")
+        return False
+
+
+def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
+    global current_profile
+    if name not in PROFILES:
+        return False, f"unknown profile: {name}"
+    cfg = PROFILES[name]
+    ok = 0
+    if write_sysfs("/sys/class/devfreq/gpufreq_core/dynamic/policy_index", cfg["gpu_policy"]):
+        ok += 1
+    for pol, hload in cfg["hispeed_load"].items():
+        base = f"/sys/devices/system/cpu/cpufreq/{pol}/xres"
+        if write_sysfs(f"{base}/pl", cfg["pl"]):
+            ok += 1
+        if write_sysfs(f"{base}/hispeed_load", hload):
+            ok += 1
+    try:
+        subprocess.run(
+            ["iw", "dev", "wlan0", "set", "power_save", cfg["wifi_ps"]],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    current_profile = name
+    if persist:
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(STATE_FILE, "w", encoding="utf-8") as fh:
+                fh.write(name + "\n")
+        except OSError as exc:
+            log(f"persist failed: {exc}")
+    log(f"applied profile={name} sysfs_writes={ok}")
+    return True, name
+
+
+def handle_cmd(raw: str) -> str:
+    parts = raw.strip().split()
+    if not parts:
+        return "ERR empty"
+    cmd = parts[0]
+    if cmd == "get":
+        return f"OK {current_profile}"
+    if cmd == "list":
+        lines = []
+        for name in ("performance", "balanced", "power-saver"):
+            mark = "*" if name == current_profile else " "
+            lines.append(f"{mark} {name}:")
+            lines.append("    CpuDriver:  xring_o3_xres")
+            lines.append("    PlatformDriver: o3-powerd")
+            lines.append("")
+        return "OK\n" + "\n".join(lines).rstrip()
+    if cmd == "set" and len(parts) == 2:
+        ok, msg = apply_profile(parts[1], persist=True)
+        return f"OK {msg}" if ok else f"ERR {msg}"
+    if cmd == "apply-temp" and len(parts) == 2:
+        ok, msg = apply_profile(parts[1], persist=False)
+        return f"OK {msg}" if ok else f"ERR {msg}"
+    return f"ERR invalid cmd: {raw.strip()}"
+
+
+def stop(_sig, _frame) -> None:
+    global running
+    running = False
+
+
+def main() -> int:
+    global current_profile
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    os.makedirs(SOCK_DIR, exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if os.path.exists(SOCK_PATH):
+        os.unlink(SOCK_PATH)
+
+    try:
+        saved = open(STATE_FILE, "r", encoding="utf-8").read().strip()
+        if saved in PROFILES:
+            current_profile = saved
+    except OSError:
+        pass
+    apply_profile(current_profile, persist=False)
+
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(SOCK_PATH)
+    # Allow uid 1000 (droid, gid 982 users) to send profile switches.
+    try:
+        os.chown(SOCK_PATH, 0, 982)
+        os.chmod(SOCK_PATH, 0o660)
+    except OSError:
+        os.chmod(SOCK_PATH, 0o666)
+    srv.listen(8)
+    srv.settimeout(1.0)
+    log(f"started sock={SOCK_PATH} profile={current_profile}")
+
+    try:
+        while running:
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    data = conn.recv(256).decode("utf-8", errors="ignore")
+                    resp = handle_cmd(data)
+                    conn.sendall((resp + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+    finally:
+        srv.close()
+        try:
+            os.unlink(SOCK_PATH)
+        except OSError:
+            pass
+        log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

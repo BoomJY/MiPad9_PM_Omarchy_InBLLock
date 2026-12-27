@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases)
+[![Release](https://img.shields.io/badge/Release-v1.0.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -29,10 +29,11 @@
 flowchart LR
     A["Android 17 (Locked BL)<br/>KernelSU Temp Root"] -- "Tap Omarchy App<br/>(OmarchySwitch.apk)" --> B["o3-native desktop_start<br/>setsid + cgroup escape"]
     B -- "Stop zygote / SF / HWC<br/>Claim /dev/dri/card0" --> C["start-hyprland<br/>Hyprland v0.57.2 (120Hz)"]
-    C --> D["Omarchy v4.6.3 Desktop<br/>quickshell · wechat · mihomo"]
+    C --> D["Omarchy v4.6.3 Desktop<br/>quickshell · wechat · FlClash"]
     C --> E["AIDL & PipeWire Bridges<br/>Speaker · Mic · BT · FP · Cam"]
+    C --> G["Power Management o3-powerd<br/>power-saver · balanced · performance"]
     C --> F["Local AI Inference<br/>llama.cpp (SME2/Vulkan) &<br/>Standalone o3_npu_llm_fast"]
-    D -- "Top-bar Android Button<br/>(o3.android → o3-exit)" --> A
+    D -- "Top-bar Android Button (double-tap confirm)<br/>o3.android → o3-exit" --> A
 ```
 
 ---
@@ -44,7 +45,7 @@ flowchart LR
 - **OS & Root**: Android 17 (API 37), locked bootloader with **user-provided temporary root (KernelSU)**.
 - **Memory & Storage**: `~15 GiB` usable LPDDR6 (safe LLM budget `7–10 GB`); `≥ 60 GB` free `/data`.
 - **Container Image**: User-provided `/data/local/omarchy/rootfs.img` (mounted at `/data/local/omarchy/rootfs`).
-- **Proxy (Optional)**: `mihomo` (`127.0.0.1:7890`, Web UI `:9090/ui/`).
+- **Proxy (Optional)**: **FlClash `0.9.7` (ARM64)** (`FlClashCore`, mixed port `127.0.0.1:7890`, API `:9090`, pinned to the top-bar system tray); legacy headless `mihomo` removed.
 
 ### On PC
 - **Using the Release bundle**: `adb` (plus `python3` for `deploy_models.py`).
@@ -54,7 +55,7 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.0.zip`** from [**Releases · v1.0.0**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
+1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.2.zip`** from [**Releases · v1.0.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
 2. Connect your temp-rooted tablet and run:
    ```powershell
    # Windows PowerShell
@@ -87,8 +88,10 @@ flowchart LR
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, screensaver `150s`, `wechat-bin` |
 | Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
-| One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button (`o3.android` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
-| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support |
+| One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
+| Power Management | ✅ | `o3-powerd` + `powerprofilesctl` shim wired into Omarchy battery panel (`power-saver` / `balanced` / `performance`) + `o3-screen-toggle` auto power-saver on screen-off |
+| Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
+| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support (opt-in autostart via `/data/local/omarchy/.ai_autostart`) |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
 
 ---
