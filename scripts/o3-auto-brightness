@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""o3-auto-brightness — Ambient light auto-brightness + gaze attention boost.
+
+Reads ambient lux events from the host-side o3_sensor_bridge Unix socket
+(/run/o3-sensors/sensor.sock), smooths them, reads gaze attention state from
+/run/o3-cam/gaze_state.json (produced by o3-gaze-detect) and drives the panel
+backlight (/sys/class/backlight/panel0-backlight/brightness).
+
+Safety:
+  - Never writes brightness while the screen is manually blanked (brightness 0
+    with /tmp/o3_screen_state=off, lock screen, or lid closed).
+  - Detects manual brightness changes and pauses auto-control for a cooldown
+    so the user's top-bar slider still works.
+  - Has a clean enable/disable toggle file: ~/.config/o3/auto-brightness.off
+    or --disable/--enable/--status/--once/--test.
+"""
+import argparse
+import json
+import math
+import os
+import signal
+import socket
+import sys
+import time
+
+SENSOR_SOCK = "/run/o3-sensors/sensor.sock"
+GAZE_FILE = "/run/o3-cam/gaze_state.json"
+BL_PATH = "/sys/class/backlight/panel0-backlight/brightness"
+MAX_BL_PATH = "/sys/class/backlight/panel0-backlight/max_brightness"
+SCREEN_STATE = "/tmp/o3_screen_state"
+LID_SLEPT = "/tmp/o3_lid_slept"
+STATE_FILE = "/tmp/o3_auto_brightness_state.json"
+DISABLE_FILE = os.path.expanduser("~/.config/o3/auto-brightness.off")
+
+# Lux -> percent curve calibration (piecewise log-linear)
+LUX_POINTS = [
+    (0.0, 0.16),
+    (2.0, 0.20),
+    (10.0, 0.27),
+    (30.0, 0.36),
+    (100.0, 0.50),
+    (300.0, 0.68),
+    (1000.0, 0.86),
+    (3000.0, 1.00),
+]
+
+# Gaze attention boost: add this fraction of max_brightness while user is
+# looking at screen (attenuated at very high ambient light to avoid clipping).
+GAZE_BOOST = 0.18
+GAZE_MIN_SCORE = 0.60
+GAZE_STALE_S = 6.0
+GAZE_CONFIRM_S = 1.2
+GAZE_HOLD_S = 6.0
+
+SMOOTH_TAU_S = 2.5
+WRITE_MIN_DELTA_PX = 32
+MANUAL_COOLDOWN_S = 20.0
+MIN_POLL_S = 0.25
+
+
+def log(msg):
+    print("[%s] [auto-br] %s" % (time.strftime("%F %T"), msg), flush=True)
+
+
+def read_int(path, default=0):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return default
+
+
+def read_text(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def write_int(path, val):
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(str(int(val)))
+        return True
+    except OSError as exc:
+        log("write %s failed: %s" % (path, exc))
+        return False
+
+
+def lux_to_pct(lux):
+    if lux <= LUX_POINTS[0][0]:
+        return LUX_POINTS[0][1]
+    for i in range(1, len(LUX_POINTS)):
+        x0, y0 = LUX_POINTS[i - 1]
+        x1, y1 = LUX_POINTS[i]
+        if lux <= x1:
+            # log interpolation when both x > 0, else linear
+            if x0 > 0.0 and x1 > 0.0:
+                t = (math.log10(lux) - math.log10(x0)) / (math.log10(x1) - math.log10(x0))
+            else:
+                t = (lux - x0) / (x1 - x0)
+            t = max(0.0, min(1.0, t))
+            return y0 + (y1 - y0) * t
+    return LUX_POINTS[-1][1]
+
+
+def clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def read_gaze():
+    """Return (looks_at_screen: bool, score: float, age_s: float)."""
+    try:
+        with open(GAZE_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        ts = float(d.get("ts", 0.0))
+        age = time.time() - ts
+        face = bool(d.get("face", False))
+        score = float(d.get("score", 0.0))
+        eyes = int(d.get("eyes", 0))
+        if age > GAZE_STALE_S:
+            return False, 0.0, age
+        ok = face and (score >= GAZE_MIN_SCORE) and (eyes >= 1 or score >= 0.68)
+        return ok, score, age
+    except (OSError, ValueError, TypeError):
+        return False, 0.0, 999.0
+
+
+class AutoBrightness:
+    def __init__(self, dry_run=False, disable_gaze=False, period_override=None):
+        self.dry_run = dry_run
+        self.disable_gaze = disable_gaze
+        self.period_override = period_override
+        self.lux = 30.0
+        self.smooth_lux = None
+        self.max_bl = max(1, read_int(MAX_BL_PATH, 4095))
+        self.last_written = None
+        self.manual_override_until = 0.0
+        self.gaze_look_since = None
+        self.gaze_hold_until = 0.0
+        self.gaze_boost_active = False
+        self.sock = None
+        self.buf = b""
+
+    def screen_off_or_locked(self):
+        st = read_text(SCREEN_STATE)
+        if st == "off":
+            return True
+        if os.path.exists(LID_SLEPT):
+            return True
+        if read_int(BL_PATH, 1) <= 0:
+            return True
+        return False
+
+    def write_brightness(self, target):
+        target = int(clamp(target, 1, self.max_bl))
+        cur = read_int(BL_PATH, 0)
+        if abs(target - cur) < WRITE_MIN_DELTA_PX:
+            return False
+        if self.dry_run:
+            log("dry-run would set brightness %d (cur=%d)" % (target, cur))
+            self.last_written = target
+            return True
+        if write_int(BL_PATH, target):
+            self.last_written = target
+            return True
+        return False
+
+    def connect_sensor(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(1.0)
+            s.connect(SENSOR_SOCK)
+            s.settimeout(0.5)
+            self.sock = s
+            self.buf = b""
+            log("connected to sensor bridge %s" % SENSOR_SOCK)
+            return True
+        except OSError as exc:
+            log("sensor socket unavailable: %s" % exc)
+            return False
+
+    def drain_sensor(self):
+        if not self.sock:
+            return False
+        try:
+            chunk = self.sock.recv(4096)
+        except socket.timeout:
+            return True
+        except OSError as exc:
+            log("sensor socket error: %s" % exc)
+            self.close_sensor()
+            return False
+        if not chunk:
+            log("sensor socket closed by bridge")
+            self.close_sensor()
+            return False
+        self.buf += chunk
+        while b"\n" in self.buf:
+            line, self.buf = self.buf.split(b"\n", 1)
+            parts = line.decode("utf-8", "ignore").strip().split()
+            if len(parts) >= 2 and parts[0] == "LUX":
+                try:
+                    lux = float(parts[1])
+                    if not math.isnan(lux) and not math.isinf(lux) and lux >= 0.0:
+                        self.lux = lux
+                        if self.smooth_lux is None:
+                            self.smooth_lux = lux
+                except ValueError:
+                    pass
+            elif parts and parts[0] == "LIGHT":
+                log("sensor header: %s" % line.decode("utf-8", "ignore"))
+        return True
+
+    def close_sensor(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+
+    def detect_manual_change(self, now):
+        cur = read_int(BL_PATH, 0)
+        if self.last_written is not None and abs(cur - self.last_written) >= 180 and cur > 0:
+            cur_pct = cur / float(self.max_bl)
+            auto_pct = lux_to_pct(self.smooth_lux if self.smooth_lux is not None else self.lux)
+            if abs(cur_pct - auto_pct) > 0.15:
+                self.manual_override_until = now + MANUAL_COOLDOWN_S
+                log("manual brightness change detected (%d), pausing auto for %ds"
+                    % (cur, int(MANUAL_COOLDOWN_S)))
+        self.last_written = cur
+
+    def compute_target(self, now, dt, gaze_ok, gaze_score):
+        # Smooth lux in log space
+        if self.smooth_lux is None:
+            self.smooth_lux = self.lux
+        elif self.lux > 0.0 and self.smooth_lux > 0.0:
+            alpha = 1.0 - math.exp(-dt / SMOOTH_TAU_S)
+            log_cur = math.log(self.smooth_lux)
+            log_new = math.log(max(self.lux, 0.01))
+            self.smooth_lux = math.exp(log_cur + (log_new - log_cur) * alpha)
+        else:
+            alpha = 1.0 - math.exp(-dt / SMOOTH_TAU_S)
+            self.smooth_lux += (self.lux - self.smooth_lux) * alpha
+
+        base_pct = lux_to_pct(self.smooth_lux)
+
+        # Gaze hysteresis
+        if not self.disable_gaze and gaze_ok:
+            if self.gaze_look_since is None:
+                self.gaze_look_since = now
+            elif (now - self.gaze_look_since) >= GAZE_CONFIRM_S:
+                self.gaze_boost_active = True
+                self.gaze_hold_until = now + GAZE_HOLD_S
+        else:
+            self.gaze_look_since = None
+            if self.gaze_boost_active and now > self.gaze_hold_until:
+                self.gaze_boost_active = False
+
+        final_pct = base_pct
+        if self.gaze_boost_active:
+            # Dimmer scenes gain more absolute headroom from the gaze boost
+            headroom = 1.0 - base_pct
+            final_pct = base_pct + min(GAZE_BOOST, headroom * 0.65)
+
+        return base_pct, final_pct
+
+    def run_once_cli(self):
+        if not self.connect_sensor():
+            return 2
+        # Wait up to 2.5s for first LUX
+        deadline = time.time() + 2.5
+        while time.time() < deadline and self.smooth_lux is None:
+            self.drain_sensor()
+            time.sleep(0.1)
+        self.close_sensor()
+        if self.smooth_lux is None:
+            print("no lux event received from sensor bridge")
+            return 3
+        gaze_ok, gaze_score, age = read_gaze()
+        base_pct, final_pct = self.compute_target(time.time(), 1.0, gaze_ok, gaze_score)
+        print("lux=%.2f base_pct=%.1f%% final_pct=%.1f%% gaze_ok=%s gaze_score=%.2f gaze_age=%.1fs target_bl=%d"
+              % (self.smooth_lux, base_pct * 100, final_pct * 100, gaze_ok, gaze_score, age,
+                 int(final_pct * self.max_bl)))
+        return 0
+
+    def run_daemon(self):
+        global running
+        running = True
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+        log("started (sensor=%s gaze=%s dry_run=%s)" % (SENSOR_SOCK, GAZE_FILE, self.dry_run))
+        last = time.monotonic()
+        last_reconnect = 0.0
+        last_log = 0.0
+        last_state_write = 0.0
+
+        while running:
+            now = time.monotonic()
+            dt = max(0.05, min(now - last, 5.0))
+            last = now
+
+            if os.path.exists(DISABLE_FILE):
+                # Auto-brightness disabled: release sensor while disabled.
+                self.close_sensor()
+                self.last_written = None
+                _sleep_interrupt(0.5)
+                continue
+
+            if self.sock is None and (now - last_reconnect) >= 2.0:
+                if self.connect_sensor():
+                    last_reconnect = now
+                else:
+                    last_reconnect = now
+            if self.sock is not None:
+                self.drain_sensor()
+
+            if self.screen_off_or_locked():
+                self.gaze_look_since = None
+                self.gaze_boost_active = False
+                _sleep_interrupt(0.4)
+                continue
+
+            if self.smooth_lux is None:
+                _sleep_interrupt(0.4)
+                continue
+
+            self.detect_manual_change(now)
+            gaze_ok, gaze_score, gaze_age = read_gaze()
+            base_pct, final_pct = self.compute_target(now, dt, gaze_ok, gaze_score)
+
+            if now >= self.manual_override_until:
+                self.write_brightness(int(round(final_pct * self.max_bl)))
+            else:
+                self.last_written = read_int(BL_PATH, self.last_written or 0)
+
+            if now - last_log >= 5.0:
+                last_log = now
+                log("lux=%.1f smooth=%.1f base=%.0f%% final=%.0f%% gaze=%s(%.2f) bl=%d"
+                    % (self.lux, self.smooth_lux, base_pct * 100, final_pct * 100,
+                       gaze_ok, gaze_score, read_int(BL_PATH, 0)))
+            if now - last_state_write >= 2.0:
+                last_state_write = now
+                try:
+                    with open(STATE_FILE, "w", encoding="utf-8") as fh:
+                        json.dump({
+                            "ts": time.time(),
+                            "lux": round(self.smooth_lux, 2),
+                            "base_pct": round(base_pct * 100, 1),
+                            "final_pct": round(final_pct * 100, 1),
+                            "gaze_boost": self.gaze_boost_active,
+                            "gaze_score": round(gaze_score, 2),
+                            "brightness": read_int(BL_PATH, 0),
+                        }, fh)
+                except OSError:
+                    pass
+            _sleep_interrupt(0.3)
+
+        self.close_sensor()
+        log("stopped")
+
+    def print_status(self):
+        cur = read_int(BL_PATH, 0)
+        max_bl = read_int(MAX_BL_PATH, 4095)
+        gaze_ok, gaze_score, gaze_age = read_gaze()
+        st = read_text(STATE_FILE)
+        print("enabled=%s disabled_file=%s brightness=%d/%d" % (
+            not os.path.exists(DISABLE_FILE), os.path.exists(DISABLE_FILE), cur, max_bl))
+        print("gaze_ok=%s score=%.2f age=%.1fs" % (gaze_ok, gaze_score, gaze_age))
+        if st:
+            print("state=%s" % st)
+
+
+running = True
+
+
+def _on_signal(_sig, _frame):
+    global running
+    running = False
+
+
+def _sleep_interrupt(sec):
+    end = time.monotonic() + sec
+    while running and time.monotonic() < end:
+        time.sleep(min(0.1, max(0.01, end - time.monotonic())))
+
+
+def main():
+    global SENSOR_SOCK, GAZE_FILE, BL_PATH, MAX_BL_PATH
+    ap = argparse.ArgumentParser(description="Xiaomi Pad 9 Pro Max ambient auto-brightness + gaze boost")
+    ap.add_argument("--status", action="store_true", help="Show status and exit")
+    ap.add_argument("--once", action="store_true", help="Read one sample, print suggestion, exit")
+    ap.add_argument("--enable", action="store_true", help="Enable auto-brightness")
+    ap.add_argument("--disable", action="store_true", help="Disable auto-brightness")
+    ap.add_argument("--dry-run", action="store_true", help="Log actions without writing backlight")
+    ap.add_argument("--no-gaze", action="store_true", help="Disable gaze attention boost")
+    ap.add_argument("--sensor-sock", default=SENSOR_SOCK)
+    ap.add_argument("--gaze-file", default=GAZE_FILE)
+    ap.add_argument("--bl-path", default=BL_PATH)
+    ap.add_argument("--max-bl-path", default=MAX_BL_PATH)
+    ap.add_argument("--period-ms", type=int, default=0)
+    args = ap.parse_args()
+
+    SENSOR_SOCK = args.sensor_sock
+    GAZE_FILE = args.gaze_file
+    BL_PATH = args.bl_path
+    MAX_BL_PATH = args.max_bl_path
+
+    if args.enable:
+        try:
+            os.unlink(DISABLE_FILE)
+        except OSError:
+            pass
+        print("auto-brightness enabled")
+        return 0
+    if args.disable:
+        os.makedirs(os.path.dirname(DISABLE_FILE), exist_ok=True)
+        open(DISABLE_FILE, "w").close()
+        print("auto-brightness disabled")
+        return 0
+
+    ab = AutoBrightness(dry_run=args.dry_run, disable_gaze=args.no_gaze,
+                        period_override=args.period_ms or None)
+    if args.status:
+        ab.print_status()
+        return 0
+    if args.once:
+        return ab.run_once_cli()
+    ab.run_daemon()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

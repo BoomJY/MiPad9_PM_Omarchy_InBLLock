@@ -74,6 +74,17 @@ static void *reader_thread(void *arg) {
         goto done;
     }
 
+    /* Send explicit O3RQ request for cam=1, requested w/h, unlimited frames */
+    uint8_t req[20];
+    memcpy(req, "O3RQ", 4);
+    int32_t v[4] = { 1, (int32_t)st->w, (int32_t)st->h, 0 };
+    memcpy(req + 4, v, 16);
+    if (send(fd, req, sizeof(req), 0) != (ssize_t)sizeof(req)) {
+        fprintf(stderr, "[pw-cam] send O3RQ failed: %s\n", strerror(errno));
+        close(fd);
+        goto done;
+    }
+
     uint8_t hdr[16];
     if (recv_all(fd, hdr, sizeof(hdr)) != 0 || memcmp(hdr, "O3CM", 4) != 0) {
         fprintf(stderr, "[pw-cam] bad header from cam daemon\n");

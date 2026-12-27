@@ -97,7 +97,7 @@ chmod +x scripts/install.sh
 | --- | :---: | --- |
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`、`start-hyprland` 看门狗拉起（无警告）、触摸/键盘/屏保 `150s` / `wechat-bin` |
 | 扬声器 & 麦克风 | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
-| 蓝牙 / 指纹 / 摄像头 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
+| 蓝牙 / 指纹 / 摄像头 / 传感器 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`, `O3RQ` 低分辨率快照) / `o3_sensor_bridge` (AIDL V3 `ISensors` 光感) |
 | 顶栏状态插件 | ✅ | `o3.android`（二次确认切回 Android）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
 | 电源管理 | ✅ | `o3-powerd` + `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 三档与熄屏自动省电（`o3-screen-toggle`）；`o3-lid-watch` 监听 `xiaomi-hall` 合盖 `SW_LID` 自动熄屏锁屏/开盖亮屏 |
 | Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
@@ -139,10 +139,11 @@ chmod +x scripts/install.sh
 > 以下为实机踩坑总结，日常使用前建议快速扫一眼：
 
 - **⚠️ 请勿切换 `144Hz` 刷新率**：请保持默认的 **`120Hz`**（`3408×2272@120Hz`），切换 `144Hz` 易引发闪屏、抖动或显示异常。
-- **👆 跟手性与自动亮度**：触控/触控板跟手性调校、自动亮度（环境光传感器联动背光）目前**仍在持续优化适配中**；当前可通过 `o3-native desktop brightness <0-4095>` 或顶栏亮度调节手动控制。
+- **👆 跟手性与自动亮度**：触控/触控板跟手性调校已优化；**自动亮度与环境光联动**已上线：`o3_sensor_bridge` 直连仍在线的 `ISensors/default` 读取 SIP3635 环境光（`SIP3635 Ambient Light Sensor Strm`），`o3-auto-brightness` 对数曲线平滑驱动背光；**眼神看屏幕提亮**由 `o3-gaze-detect`（Haar 人脸+眼部检测，320×240 低分辨率持续低优先级流，其他应用用摄像头时自动让路，熄屏/锁屏自动关闭）在注视时提亮约 +18%，可通过 `~/.config/o3/gaze.off` 或 `~/.config/o3/auto-brightness.off` 关闭。
 - **🌐 Wi-Fi 冲突已修复**：早期版本切回 Omarchy 时可能同时存在 `NetworkManager` 与 `vendor wpa_supplicant` 导致断网（浏览器视频无法加载），最新 `main`（`e3cbbc9`）已在 `wifi_start()` 中修复。
 - **🤖 `Qwen3.5` 首字提速**：默认开启思考模式，调用 API 时加 `"chat_template_kwargs": {"enable_thinking": false}` 可直接秒出正文 `content`。
 - **⏱️ 切换耗时提示**：目前 Android → Omarchy 串行拉起全部基础桥接约 `25–35s`；本地 AI 已改为**按需自启**（默认不拉起以节省内存，`touch /data/local/omarchy/.ai_autostart` 可开启自启）。
+- **💤 屏保防误触**：`o3-idle-guard` 通过持久的 `org.freedesktop.ScreenSaver.Inhibit` 在本地 AI / 编译 / 下载 / 媒体转码 / 高 CPU 或高网络吞吐任务运行期间抑制 Omarchy 屏保与自动锁屏；任务结束空闲 15 秒后自动释放，不污染“Stay Awake”开关。支持 `o3-idle-guard --status` / `--hold <秒>` / `--release`。
 - **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。**悬浮键盘合盖自动熄屏**：`o3-lid-watch` 监听内核 `xiaomi-hall` 的 `SW_LID` 事件（`o3-drm-session` 自动把 `lid_hall` 切到直接 GPIO IRQ 模式），合上即调 `o3-screen-toggle off`（锁屏 + 背光 0 + 省电），打开若此前由合盖熄屏则自动恢复亮度（纯背光控制，不调 DPMS）。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。
 - **🛡️ 二次确认切换**：顶栏 `Android` 按钮需在 4 秒内连点两次（第一次变为 `再点确认`）才会退出桌面，防止误触切回。
 
@@ -157,6 +158,7 @@ chmod +x scripts/install.sh
 - [x] `wifi_start()` 修复 `NetworkManager` 与重复 `wpa_supplicant` 冲突
 - [x] 电源管理 `o3-powerd`（三档模式 + 熄屏省电）与 `FlClash 0.9.7` 顶栏托盘固定
 - [x] 悬浮键盘合盖自动熄屏锁屏（`o3-lid-watch` + `xiaomi-hall` 直接 GPIO IRQ）
+- [x] 自动亮度（SIP3635 ALS）+ 眼神注视提亮 + 任务运行期间抑制屏保（`o3-idle-guard`）
 - [x] 低延迟 Hyprland 配置（关闭动画/压暗混合，`scroll_factor=1.0`）与 `o3-shell` 重复手势进程清理
 - [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
 

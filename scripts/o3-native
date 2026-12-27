@@ -55,6 +55,9 @@ start() {
   mounted "$R/run/o3-logs" || mount -o bind "$BASE/logs" "$R/run/o3-logs"
   mounted "$R/run/venus" || { chmod 0777 "$VENUS_DIR" && mount -o bind "$VENUS_DIR" "$R/run/venus"; }
   mounted "$R/run/o3-cam" || mount -o bind "$BASE/cam" "$R/run/o3-cam"
+  mkdir -p "$BASE/sensors" "$R/run/o3-sensors"
+  chown 0:1000 "$BASE/sensors" 2>/dev/null; chmod 775 "$BASE/sensors" 2>/dev/null
+  mounted "$R/run/o3-sensors" || mount -o bind "$BASE/sensors" "$R/run/o3-sensors"
   mounted "$R/tmp"     || mount -t tmpfs tmpfs -o mode=1777,size=2g "$R/tmp"
   echo "container ready: $R"
   status
@@ -62,7 +65,7 @@ start() {
 
 stop() {
   gpu-stop >/dev/null 2>&1
-  for m in "$R/run/o3-cam" "$R/run/o3-logs" "$R/run/venus" "$R/run" "$R/tmp" "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev"; do
+  for m in "$R/run/o3-sensors" "$R/run/o3-cam" "$R/run/o3-logs" "$R/run/venus" "$R/run" "$R/tmp" "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev"; do
     mounted "$m" && umount -l "$m"
   done
   mounted "$R" && umount "$R"
@@ -488,12 +491,50 @@ cam_status() {
   if [ -n "$cp" ]; then echo "cam: running (pid $cp)"; else echo "cam: stopped"; fi
 }
 
+sensor_start() {
+  local sb="$BASE/sensors/o3_sensor_bridge"
+  [ -x "$sb" ] || { echo "sensor: binary missing ($sb)"; return 0; }
+  mkdir -p "$BASE/sensors" "$R/run/o3-sensors" "$BASE/logs"
+  chown 0:1000 "$BASE/sensors" 2>/dev/null; chmod 775 "$BASE/sensors" 2>/dev/null
+  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1; then
+    echo "sensor: already running"
+    return 0
+  fi
+  : > "$BASE/logs/sensor-bridge.log"
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$sb" "$BASE/sensors/sensor.sock" --period-ms 250 >> "$BASE/logs/sensor-bridge.log" 2>&1 < /dev/null &
+  else
+    nohup "$sb" "$BASE/sensors/sensor.sock" --period-ms 250 >> "$BASE/logs/sensor-bridge.log" 2>&1 < /dev/null &
+  fi
+  echo $! > "$BASE/sensor.pid"
+  sleep 0.6
+  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1; then
+    echo "sensor: running (pid $(cat "$BASE/sensor.pid"))"
+  else
+    echo "sensor: failed to start"
+    return 1
+  fi
+}
+
+sensor_stop() {
+  pkill -f "$BASE/sensors/o3_sensor_bridge" 2>/dev/null || true
+  rm -f "$BASE/sensor.pid" "$BASE/sensors/sensor.sock"
+  echo "sensor: stopped"
+}
+
+sensor_status() {
+  local sp=""
+  sp=$(pgrep -f "$BASE/sensors/o3_sensor_bridge" | head -n 1)
+  if [ -n "$sp" ]; then echo "sensor: running (pid $sp)"; else echo "sensor: stopped"; fi
+}
+
 android_graphics_start() {
   fp_stop
   bt_stop
   ai_stop
   wifi_stop
   cam_stop
+  sensor_stop
   mic_stop
   audio_stop
   setprop ctl.start "$SVC_HWC"
@@ -511,6 +552,7 @@ android_graphics_start() {
     rm -f "$BASE/.backlight.orig"
   fi
   echo o3native > /sys/power/wake_unlock 2>/dev/null
+  echo 0 > /sys/class/hall/xiaomi_hall/disable_algo 2>/dev/null || true
   echo "android restored: HWC=$(svc_state "$SVC_HWC") SF=$(svc_state "$SVC_SF") zygote=$(svc_state zygote)"
 }
 
@@ -544,6 +586,7 @@ desktop_run() {
   bt_start >> "$DLOG" 2>&1
   fp_start >> "$DLOG" 2>&1
   cam_start >> "$DLOG" 2>&1
+  sensor_start >> "$DLOG" 2>&1
   if [ -f "$BASE/.ai_autostart" ]; then ai_start qwen35-4b-q4 cpu 6 >> "$DLOG" 2>&1; else echo "ai: autostart disabled (touch $BASE/.ai_autostart to enable)" >> "$DLOG"; fi
   desktop_backlight &
   # unshare -m: the session gets a private mount namespace (its own /dev/shm tmpfs).
@@ -604,6 +647,9 @@ case "$1" in
   cam-start) cam_start ;;
   cam-stop) cam_stop ;;
   cam-status) cam_status ;;
+  sensor-start) sensor_start ;;
+  sensor-stop) sensor_stop ;;
+  sensor-status) sensor_status ;;
   ai-start) shift; ai_start "$@" ;;
   ai-stop) ai_stop ;;
   ai-status) ai_status ;;

@@ -129,10 +129,11 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 > Quick notes from real-hardware testing before daily use:
 
 - **⚠️ Do NOT switch to `144Hz`**: Stay on the default **`120Hz`** (`3408×2272@120Hz`). Switching to `144Hz` may cause flicker, jitter, or display mode issues.
-- **👆 Touch responsiveness & auto-brightness**: Touch/touchpad responsiveness tuning and ambient-light-sensor auto-brightness are **still being actively adapted and improved**. Adjust brightness manually via the top bar or `o3-native desktop brightness <0-4095>`.
+- **👆 Touch responsiveness & auto-brightness**: **Ambient auto-brightness & gaze boost** are live: `o3_sensor_bridge` reads the SIP3635 ambient light sensor directly from `ISensors/default`, `o3-auto-brightness` maps smoothed lux to backlight, and `o3-gaze-detect` (Haar face+eye detector on a low-priority 320×240 front camera stream that yields to apps and closes on screen-off/lock) boosts brightness by ~18% while you look at the screen. Opt out with `~/.config/o3/gaze.off` or `~/.config/o3/auto-brightness.off`.
 - **🌐 Wi-Fi conflict fix**: Earlier builds spawned a second `vendor wpa_supplicant` alongside `NetworkManager` on re-entry (breaking DNS/video). Fixed in `main` (`e3cbbc9`) via `wifi_start()`.
 - **🤖 Snappier `Qwen3.5` responses**: Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default thinking tokens and output `content` directly.
 - **⏱️ Switch startup time**: Android → Omarchy currently starts subsystems sequentially (~`25–35s`); parallel startup is planned for the next release.
+- **💤 Idle guard**: `o3-idle-guard` holds a persistent `org.freedesktop.ScreenSaver.Inhibit` while local AI inference, builds, downloads, media transcoding or sustained CPU/network load is active, then releases after 15s of idle without touching the Stay Awake toggle (`--status` / `--hold N` / `--release`).
 - **🔋 Power & lid**: Top-bar battery icon switches `power-saver / balanced / performance` via `o3-powerd`; `o3-lid-watch` watches `xiaomi-hall` `SW_LID` (`o3-drm-session` puts `lid_hall` in direct GPIO IRQ mode) to auto lock/screen-off when the floating keyboard cover closes and restore brightness when opened (backlight-only, never DPMS).
 
 ---

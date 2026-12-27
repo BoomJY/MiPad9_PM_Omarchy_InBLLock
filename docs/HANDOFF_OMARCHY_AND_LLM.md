@@ -21,6 +21,7 @@
     - **Omarchy → Android**：顶栏右上角电源键旁 **`o3.android`** 按钮（4 秒内**二次点击确认** `再点确认` 后运行 `o3-exit`），或应用启动器搜 `切回 Android`。
     - **Android → Omarchy**：桌面图标 **`Omarchy`**（`com.o3lab.switcher`，源码 `out/omarchy_switcher/`，已安装；首次点击若弹出 root 授权弹窗点“允许”即可）。
   - **Hyprland 启动器**：已将 `/data/local/omarchy/rootfs/usr/local/bin/o3-hypr-launch` 改为 `exec /usr/bin/start-hyprland -- "$@"`（并在 `o3-native desktop_stop` 同步结束 `start-hyprland`），消除未使用 `start-hyprland` 的警告；`looknfeel.lua` 关闭多帧动画/后台压暗混合，`input.lua` 调 `scroll_factor=1.0`。
+  - **`o3_sensor_bridge`**：直连 AIDL V3 `android.hardware.sensors.ISensors/default` FMQ，读取 SIP3635 环境光流式事件，向 `/run/o3-sensors/sensor.sock` 输出 `LUX`。**`o3-auto-brightness`** 平滑映射背光并读取 `/run/o3-cam/gaze_state.json` 实现眼神注视 +18% 提亮；**`o3-idle-guard`** 在任务（AI/编译/下载/网络/CPU）活跃时持有 `org.freedesktop.ScreenSaver.Inhibit`，空闲释放；**`o3-gaze-detect`** 使用 Haar 级联（`bridges/camera/cascades/`）做 320×240 低优先级持续检测，其他应用占用摄像头自动让路。
   - **电源管理**：`o3-powerd` + `/usr/local/bin/powerprofilesctl` 兼容层已接入顶栏电池面板，支持 `performance / balanced / power-saver`（控制 CPU `xres/pl` & `hispeed_load`、`gpufreq_core/dynamic/policy_index`、`iw` Wi-Fi 省电）；熄屏 `o3-screen-toggle` 会临时切 `power-saver` 亮屏恢复。新增 `o3-lid-watch` 监听 `xiaomi-hall` 的 `SW_LID`（`o3-drm-session` 启动时把 `lid_hall` 设为 `disable_algo=1` 直接 GPIO IRQ 模式）：悬浮键盘磁吸合盖立即调用 `o3-screen-toggle off`（锁屏 + 背光 0 + `power-saver`），开盖若此前由合盖熄屏则自动 `on` 恢复亮度；纯背光控制不调 DPMS，日志见 `/run/o3-logs/lid-watch.log`，可用 `o3-lid-watch --status` 排查。`mi_thermald` 始终保持启用，快充发热会由内核温控自动限制高频。
 
 ---

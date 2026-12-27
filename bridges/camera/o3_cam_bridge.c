@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <pthread.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -298,7 +299,7 @@ static void pack_nv21_to_nv12(const uint8_t *src, int stride, int w, int h, uint
 
 static void stream_camera_to_client(int cli, AIBinder *prov, AIBinder *alloc,
                                     AIBinder_Class *dcls, AIBinder_Class *scls, AIBinder_Class *cbcls,
-                                    int cam_id, int req_w, int req_h) {
+                                    int cam_id, int req_w, int req_h, int max_frames, int srv_fd) {
     char dev_name[64];
     snprintf(dev_name, sizeof(dev_name), "device@1.1/vendor_xring/%d", cam_id);
     fprintf(stderr, "[cam] client connected -> opening %s %dx%d\n", dev_name, req_w, req_h);
@@ -411,6 +412,15 @@ static void stream_camera_to_client(int cli, AIBinder *prov, AIBinder *alloc,
     int next_submit = 0, next_wait = 0;
     int err_out = 0;
     while (g_running && !err_out) {
+        if (max_frames > 0 && frames_sent >= max_frames) break;
+        if (max_frames < 0 && srv_fd >= 0) {
+            /* Low-priority persistent stream (e.g. gaze): yield immediately when another client arrives */
+            struct pollfd pfd = { .fd = srv_fd, .events = POLLIN, .revents = 0 };
+            if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+                fprintf(stderr, "[cam] low-priority stream yielding to waiting client\n");
+                break;
+            }
+        }
         while (next_submit - next_wait < depth && g_running) {
             int f = next_submit;
             int bi = f % nbufs;
@@ -474,6 +484,7 @@ static void stream_camera_to_client(int cli, AIBinder *prov, AIBinder *alloc,
                 break;
             }
             frames_sent++;
+            if (max_frames > 0 && frames_sent >= max_frames) break;
         }
     }
     fprintf(stderr, "[cam] client disconnected after %d frames — closing sensor\n", frames_sent);
@@ -550,8 +561,34 @@ int main(int argc, char **argv) {
         int cli = accept(srv, NULL, NULL);
         if (cli < 0) { if (errno == EINTR) continue; break; }
         int cam_id = def_cam, w = def_w, h = def_h;
-        read_cfg(sock_path, &cam_id, &w, &h);
-        stream_camera_to_client(cli, prov, alloc, dcls, scls, cbcls, cam_id, w, h);
+        int max_frames = 0;
+        bool have_req = false;
+        {
+            struct pollfd pfd = { .fd = cli, .events = POLLIN, .revents = 0 };
+            if (poll(&pfd, 1, 35) > 0 && (pfd.revents & POLLIN)) {
+                uint8_t req[20];
+                size_t got = 0;
+                while (got < sizeof(req)) {
+                    ssize_t r = recv(cli, req + got, sizeof(req) - got, MSG_DONTWAIT);
+                    if (r <= 0) break;
+                    got += (size_t)r;
+                    if (got == sizeof(req)) break;
+                }
+                if (got == sizeof(req) && memcmp(req, "O3RQ", 4) == 0) {
+                    int32_t v[4];
+                    memcpy(v, req + 4, sizeof(v));
+                    if (v[0] >= 0 && v[0] <= 7) cam_id = v[0];
+                    if (v[1] >= 160 && v[1] <= 1920 && (v[1] & 1) == 0) w = v[1];
+                    if (v[2] >= 120 && v[2] <= 1080 && (v[2] & 1) == 0) h = v[2];
+                    max_frames = v[3];
+                    have_req = true;
+                }
+            }
+        }
+        if (!have_req) read_cfg(sock_path, &cam_id, &w, &h);
+        fprintf(stderr, "[cam] request cam=%d size=%dx%d max_frames=%d%s\n",
+                cam_id, w, h, max_frames, have_req ? " (O3RQ)" : " (legacy)");
+        stream_camera_to_client(cli, prov, alloc, dcls, scls, cbcls, cam_id, w, h, max_frames, srv);
         close(cli);
     }
     close(srv);

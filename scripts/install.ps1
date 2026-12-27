@@ -38,6 +38,8 @@ Invoke-Adb push "$ROOT\scripts\o3-powerd" /data/local/tmp/o3-powerd
 Invoke-Adb push "$ROOT\scripts\powerprofilesctl" /data/local/tmp/powerprofilesctl
 Invoke-Adb push "$ROOT\scripts\o3-screen-toggle" /data/local/tmp/o3-screen-toggle
 Invoke-Adb push "$ROOT\scripts\o3-lid-watch" /data/local/tmp/o3-lid-watch
+Invoke-Adb push "$ROOT\scripts\o3-idle-guard" /data/local/tmp/o3-idle-guard
+Invoke-Adb push "$ROOT\scripts\o3-auto-brightness" /data/local/tmp/o3-auto-brightness
 Invoke-Adb push "$ROOT\scripts\flclash" /data/local/tmp/flclash
 
 $remoteSetup = @'
@@ -49,11 +51,13 @@ mv /data/local/tmp/o3-powerd "$R/usr/local/bin/o3-powerd"
 mv /data/local/tmp/powerprofilesctl "$R/usr/local/bin/powerprofilesctl"
 mv /data/local/tmp/flclash "$R/usr/local/bin/flclash"
 chmod 755 "$R/usr/local/bin/o3-hypr-launch" "$R/usr/local/bin/o3-exit" "$R/usr/local/bin/o3-drm-session" "$R/usr/local/bin/o3-powerd" "$R/usr/local/bin/powerprofilesctl" "$R/usr/local/bin/flclash"
-mkdir -p "$R/var/lib/o3-power" "$R/home/droid/.local/bin" "$R/home/droid/.local/share/applications" "$R/home/droid/.config/omarchy/plugins"
+mkdir -p "$R/var/lib/o3-power" "$R/home/droid/.local/bin" "$R/home/droid/.local/share/applications" "$R/home/droid/.config/omarchy/plugins" "$R/home/droid/.local/share/o3-gaze"
 mv /data/local/tmp/o3-screen-toggle "$R/home/droid/.local/bin/o3-screen-toggle"
 mv /data/local/tmp/o3-lid-watch "$R/home/droid/.local/bin/o3-lid-watch"
-chmod 755 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch"
-chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch"
+mv /data/local/tmp/o3-idle-guard "$R/home/droid/.local/bin/o3-idle-guard"
+mv /data/local/tmp/o3-auto-brightness "$R/usr/local/bin/o3-auto-brightness"
+chmod 755 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/usr/local/bin/o3-auto-brightness"
+chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard"
 mv /data/local/tmp/o3-switch-android.desktop "$R/home/droid/.local/share/applications/o3-switch-android.desktop"
 rm -rf "$R/home/droid/.config/omarchy/plugins/o3.proxy"
 touch /data/local/omarchy/logs/o3-exit.log
@@ -67,6 +71,15 @@ if [ -f "$CFG" ]; then
   chown system:982 "$CFG"
   chmod 600 "$CFG"
 fi
+# Install prebuilt aarch64 bridges (gaze detector, ALS sensor, camera, PipeWire camera) & cascades if present
+for _bin in o3_cam_bridge; do
+  if [ -f "/data/local/tmp/$_bin" ]; then mkdir -p /data/local/omarchy/camera; mv "/data/local/tmp/$_bin" "/data/local/omarchy/camera/$_bin"; chmod 755 "/data/local/omarchy/camera/$_bin"; fi
+done
+if [ -f /data/local/tmp/o3_sensor_bridge ]; then mkdir -p /data/local/omarchy/sensors; mv /data/local/tmp/o3_sensor_bridge /data/local/omarchy/sensors/o3_sensor_bridge; chmod 755 /data/local/omarchy/sensors/o3_sensor_bridge; fi
+if [ -f /data/local/tmp/o3-gaze-detect ]; then mv /data/local/tmp/o3-gaze-detect "$R/home/droid/.local/bin/o3-gaze-detect"; chmod 755 "$R/home/droid/.local/bin/o3-gaze-detect"; chown 1000:982 "$R/home/droid/.local/bin/o3-gaze-detect"; fi
+if [ -f /data/local/tmp/o3-pw-camera ]; then mv /data/local/tmp/o3-pw-camera "$R/usr/local/bin/o3-pw-camera"; chmod 755 "$R/usr/local/bin/o3-pw-camera"; fi
+if [ -f /data/local/tmp/haarcascade_frontalface_default.xml ]; then mkdir -p "$R/home/droid/.local/share/o3-gaze"; mv /data/local/tmp/haarcascade_frontalface_default.xml "$R/home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml"; chown -R 1000:982 "$R/home/droid/.local/share/o3-gaze"; fi
+if [ -f /data/local/tmp/haarcascade_eye.xml ]; then mkdir -p "$R/home/droid/.local/share/o3-gaze"; mv /data/local/tmp/haarcascade_eye.xml "$R/home/droid/.local/share/o3-gaze/haarcascade_eye.xml"; chown -R 1000:982 "$R/home/droid/.local/share/o3-gaze"; fi
 rm -f /data/local/tmp/_o3_setup.sh
 '@ -replace "`r`n", "`n"
 $tmpSh = "$env:TEMP\_o3_setup.sh"

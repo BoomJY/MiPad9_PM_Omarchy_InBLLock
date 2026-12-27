@@ -1,12 +1,31 @@
 #!/bin/bash
-# o3-hypr-launch - start Hyprland for the DRM session, under gdb when /run/o3-logs/.hypr-gdb
-# exists. Hyprland's log buffer is lost when it abort()s, so the only reliable way to see which
-# RASSERT/terminate fired is a backtrace at the signal. Without the flag file this is a plain exec.
+# o3-hypr-launch - start session helpers and Hyprland for the DRM session.
+# Runs as droid inside dbus-run-session, so DBUS_SESSION_BUS_ADDRESS is already set.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
 # The touchpad of the floating keyboard needs libinput to ignore its pressure axis (see
 # /usr/local/lib/o3-nopressure.c). The session's children inherit the variable; the library only
 # touches one ioctl on that one device.
 export LD_PRELOAD=/usr/local/lib/o3-nopressure.so${LD_PRELOAD:+:$LD_PRELOAD}
+
+# Start background session daemons if installed.
+_logs=/run/o3-logs
+_ldir=/home/droid/.local/bin
+if [ -x "$_ldir/o3-idle-guard" ] && ! pgrep -f '[o]3-idle-guard' >/dev/null 2>&1; then
+  "$_ldir/o3-idle-guard" >>"$_logs/idle-guard.log" 2>&1 < /dev/null &
+fi
+if [ -x "/usr/local/bin/o3-auto-brightness" ] && ! pgrep -f '[o]3-auto-brightness' >/dev/null 2>&1; then
+  /usr/local/bin/o3-auto-brightness >>"$_logs/auto-brightness.log" 2>&1 < /dev/null &
+fi
+if [ -x "$_ldir/o3-gaze-detect" ] && ! pgrep -f '[o]3-gaze-detect' >/dev/null 2>&1; then
+  "$_ldir/o3-gaze-detect" \
+    --face /home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml \
+    --eye /home/droid/.local/share/o3-gaze/haarcascade_eye.xml \
+    --socket /run/o3-cam/cam.sock \
+    --state /run/o3-cam/gaze_state.json \
+    --size 320x240 --interval-ms 1200 --daemon \
+    >>"$_logs/gaze.log" 2>&1 < /dev/null &
+fi
+
 if [ -e /run/o3-logs/.hypr-gdb ]; then
   echo "[o3-hypr-launch] running under gdb (remove /run/o3-logs/.hypr-gdb to disable)"
   exec gdb -q -batch -ex 'set pagination off' -ex 'set print thread-events off' -ex 'handle SIGPIPE nostop noprint pass' \

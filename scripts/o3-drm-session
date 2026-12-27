@@ -29,6 +29,9 @@ SEATD_PID=
 cleanup() {
   [ -n "$SEATD_PID" ] && kill "$SEATD_PID" 2>/dev/null
   pkill -f '[o]3-lid-watch' 2>/dev/null
+  pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
+  pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null
+  pkill -u "$SUID_" -f 'o3-gaze-detect' 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
   for d in wireplumber pipewire-pulse pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
   if [ -e /run/o3-drm-session.hall-gpio ]; then
@@ -50,6 +53,11 @@ rm -f /home/droid/.config/chromium/SingletonLock /home/droid/.config/chromium/Si
 rm -rf /tmp/org.chromium.Chromium.*
 mkdir -p "$RUN" /run/venus /run/udev /run/o3-logs /tmp/.X11-unix
 chown "$SUID_:$SGID_" "$RUN"; chmod 700 "$RUN"; chmod 1777 /tmp/.X11-unix
+for _lf in idle-guard.log auto-brightness.log gaze.log lid-watch.log; do
+  : > "/run/o3-logs/$_lf" 2>/dev/null || true
+  chown "$SUID_:$SGID_" "/run/o3-logs/$_lf" 2>/dev/null || true
+  chmod 644 "/run/o3-logs/$_lf" 2>/dev/null || true
+done
 # systemd-tmpfiles and udev give these their modes normally; without systemd they keep the image's
 # values. Without a writable /tmp Chromium fails with "Failed to create socket directory"; without
 # /dev/fuse the xdg document portal cannot start.
