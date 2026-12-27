@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Xiaomi Pad 9 Pro Max keyboard backlight wrapper.
+# The floating keyboard has no Linux LED class device; its backlight is driven
+# over /dev/nanodev0 by o3-kbd-backlight. Fall back to stock Omarchy behavior
+# if the bridge device or helper is unavailable.
+if [[ -x /usr/local/bin/o3-kbd-backlight && -e /dev/nanodev0 ]]; then
+  exec /usr/local/bin/o3-kbd-backlight "$@"
+fi
+if [[ -x /usr/bin/omarchy-brightness-keyboard.o3-orig ]]; then
+  exec /usr/bin/omarchy-brightness-keyboard.o3-orig "$@"
+fi
+echo "No keyboard backlight device found" >&2
+exit 1

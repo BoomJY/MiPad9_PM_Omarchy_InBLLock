@@ -16,7 +16,8 @@
 - **已验证并在线的子系统（切勿破坏）**：
   - 桌面容器：`/data/local/omarchy/rootfs`（`rootfs.img` loop 挂载），主控脚本 `/data/local/omarchy/o3-native`（注：`/data/local/tmp/o3-native.sh` 是旧版，勿混用！）。
   - `audio`（`o3_aidl_audio_sink` :4714 + PipeWire）、`mic`（`o3_aidl_audio_source` :4715）、`cam`（`o3_cam_bridge`）、`bt`（`o3_aidl_bt_bridge` :4716 + `o3-bluez-shim`）、`fp`（`o3_aidl_fp_bridge`）、`venus`（`virgl_test_server`）、**`FlClash 0.9.7` (`FlClashCore` `127.0.0.1:7890`，控制 API `:9090`，已替代旧 mihomo 并固定于顶栏托盘)**、`o3-powerd`（电源档位守护进程，`/run/o3-power/ctl.sock`）、`NetworkManager`（`auth-polkit=false`）、`quickshell` 状态栏、`wechat-bin`、屏保（`150s`）。
-  - 当前本地 AI：`llama-server` (`1.2.0-dev`, commit `5090ef2`，**已原生支持 `qwen35`、`qwen35moe`、`gemma4`**)，**默认停止（节能省内存）**，自启需执行 `touch /data/local/omarchy/.ai_autostart`；按需可手动运行 `Qwen3.5-4B Q4_K_M` CPU SME2（`taskset 3f0 -t 6 -ctx 8192`，`RSS=4.73 GiB`，`MemAvailable ≈ 5.5–6.2 GiB`）。另保留 `models/qwen35-9b/`（`5.68 GB`）与 `models/qwen4/`（`20 GB`）未删。
+  - 当前本地 AI：`llama-server` (`1.2.0-dev`, commit `5090ef2`，**已原生支持 `qwen35`、`qwen35moe`、`gemma4`**)，**已从启动脚本彻底移除自启**（进入系统后按需执行 `su -c '/data/local/omarchy/o3-native ai-start qwen35-4b-q4 cpu 6'` 开启，`o3-native ai-stop` 停止；`/data/local/omarchy/.ai_autostart` 已不再生效）。按需可手动运行 `Qwen3.5-4B Q4_K_M` CPU SME2（`taskset 3f0 -t 6 -ctx 8192`，`RSS=4.73 GiB`，`MemAvailable ≈ 5.5–6.2 GiB`）。另保留 `models/qwen35-9b/`（`5.68 GB`）与 `models/qwen4/`（`20 GB`）未删。
+  - **悬浮键盘背光**：`/usr/local/bin/o3-kbd-backlight` 向 `/dev/nanodev0` 写入 66 字节 I2C 帧（`32 00 4E 31 80 38 23 01 <0..100> <sum>`），并接管 `/usr/bin/omarchy-brightness-keyboard`（原版备份为 `.o3-orig`）：支持 `Fn` 背光键、`Ctrl+亮度键`、锁屏 `off`/唤醒 `restore` 以及 `set/up/down/cycle/status`。
   - **一键双系统切换已就绪**：
     - **Omarchy → Android**：顶栏右上角电源键旁 **`o3.android`** 按钮（4 秒内**二次点击确认** `再点确认` 后运行 `o3-exit`），或应用启动器搜 `切回 Android`。
     - **Android → Omarchy**：桌面图标 **`Omarchy`**（`com.o3lab.switcher`，源码 `out/omarchy_switcher/`，已安装；首次点击若弹出 root 授权弹窗点“允许”即可）。

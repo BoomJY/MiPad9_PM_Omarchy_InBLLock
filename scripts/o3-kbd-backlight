@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""o3-kbd-backlight — Control the Xiaomi Pad 9 Pro Max floating keyboard backlight.
+
+The keyboard MCU (Nanosic 803x) is driven through /dev/nanodev0 (I2C bridge).
+Android's BackLightFeature sends a 66-byte I2C frame on the wire:
+  32 00 4E 31 80 38 23 01 <brightness 0..100> <sum(buf[2:9])> 00 ...
+This script exposes the same interface as Omarchy's omarchy-brightness-keyboard
+(up/down/cycle/off/restore/status), plus `set <0-100>` and `apply`.
+"""
+import argparse
+import fcntl
+import os
+import subprocess
+import sys
+import time
+
+DEV = "/dev/nanodev0"
+SYSFS = "/sys/class/nanodev/nanodev0/_version176x"
+STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "o3")
+STATE_FILE = os.path.join(STATE_DIR, "kbd-backlight")
+SAVED_FILE = os.path.join(STATE_DIR, "kbd-backlight-saved")
+LOCK_FILE = "/tmp/o3_kbd_backlight.lock"
+STEP = 10
+DEFAULT = 50
+
+
+def is_connected():
+    try:
+        with open(SYSFS, "r", encoding="utf-8", errors="ignore") as fh:
+            return "Connected=[1]" in fh.read()
+    except OSError:
+        return os.path.exists(DEV)
+
+
+def read_int(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = fh.read().strip()
+        if raw.lstrip("-").isdigit():
+            return int(raw)
+    except OSError:
+        pass
+    return default
+
+
+def write_int(path, val):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(str(int(val)))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def clamp(val):
+    return max(0, min(100, int(val)))
+
+
+def send_brightness(val):
+    """Write one 66-byte keyboard status frame to /dev/nanodev0."""
+    val = clamp(val)
+    if not os.path.exists(DEV):
+        return False
+    buf = bytearray(66)
+    buf[0] = 0x32
+    buf[1] = 0x00
+    buf[2] = 0x4E
+    buf[3] = 0x31
+    buf[4] = 0x80
+    buf[5] = 0x38
+    buf[6] = 0x23
+    buf[7] = 0x01
+    buf[8] = val & 0xFF
+    buf[9] = sum(buf[2:9]) & 0xFF
+    try:
+        fd = os.open(DEV, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as exc:
+        print("o3-kbd-backlight: cannot open %s: %s" % (DEV, exc), file=sys.stderr)
+        return False
+    try:
+        n = os.write(fd, buf)
+        time.sleep(0.05)
+        return n == len(buf)
+    except OSError as exc:
+        print("o3-kbd-backlight: write failed: %s" % exc, file=sys.stderr)
+        return False
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def show_osd(val):
+    try:
+        subprocess.run(
+            ["omarchy-osd", "-i", "keyboard", "-p", str(clamp(val))],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except Exception:
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Xiaomi floating keyboard backlight control")
+    ap.add_argument("--no-osd", action="store_true", help="Do not show OSD")
+    ap.add_argument(
+        "action",
+        nargs="?",
+        default="up",
+        help="up|down|cycle|off|restore|on|apply|status|set <0-100>",
+    )
+    ap.add_argument("value", nargs="?", type=int, help="Brightness for set (0-100)")
+    args = ap.parse_args()
+
+    # Serialize concurrent invocations (lock blank/wake + key repeat + lid watcher).
+    lock_fh = None
+    try:
+        lock_fh = open(LOCK_FILE, "a+")
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    except OSError:
+        lock_fh = None
+
+    action = args.action.lower()
+    cur = read_int(STATE_FILE, DEFAULT)
+    if cur is None:
+        cur = DEFAULT
+    cur = clamp(cur)
+    saved = read_int(SAVED_FILE, None)
+
+    if action == "status":
+        conn = is_connected()
+        print(
+            "state=%d saved=%s connected=%s dev=%s"
+            % (cur, "-" if saved is None else saved, "yes" if conn else "no", "yes" if os.path.exists(DEV) else "no")
+        )
+        return 0 if conn else 1
+
+    if not is_connected():
+        # Keyboard detached: keep state bookkeeping (so reattach applies it) and exit cleanly.
+        if action == "off":
+            if cur > 0:
+                write_int(SAVED_FILE, cur)
+            write_int(STATE_FILE, 0)
+        elif action in ("restore", "on"):
+            if saved is not None and saved > 0:
+                write_int(STATE_FILE, clamp(saved))
+                try:
+                    os.unlink(SAVED_FILE)
+                except OSError:
+                    pass
+        elif action == "apply":
+            pass
+        elif action == "set" and args.value is not None:
+            write_int(STATE_FILE, clamp(args.value))
+        elif action == "up":
+            write_int(STATE_FILE, clamp(cur + STEP))
+        elif action == "down":
+            write_int(STATE_FILE, clamp(cur - STEP))
+        elif action == "cycle":
+            nxt = cur + STEP
+            write_int(STATE_FILE, 0 if nxt > 100 else nxt)
+        else:
+            print("usage: o3-kbd-backlight [--no-osd] up|down|cycle|off|restore|on|apply|status|set <0-100>", file=sys.stderr)
+            return 2
+        return 0
+
+    show = not args.no_osd
+
+    if action == "off":
+        if cur > 0:
+            write_int(SAVED_FILE, cur)
+        new = 0
+        ok = send_brightness(new)
+        if ok:
+            write_int(STATE_FILE, new)
+        return 0 if ok else 1
+
+    if action in ("restore", "on"):
+        if saved is not None and saved > 0:
+            new = clamp(saved)
+            try:
+                os.unlink(SAVED_FILE)
+            except OSError:
+                pass
+        else:
+            new = cur
+        ok = send_brightness(new)
+        if ok:
+            write_int(STATE_FILE, new)
+        return 0 if ok else 1
+
+    if action == "apply":
+        ok = send_brightness(cur)
+        return 0 if ok else 1
+
+    if action == "set":
+        if args.value is None:
+            print("o3-kbd-backlight: set requires a value 0-100", file=sys.stderr)
+            return 2
+        new = clamp(args.value)
+    elif action == "up":
+        new = clamp(cur + STEP)
+    elif action == "down":
+        new = clamp(cur - STEP)
+    elif action == "cycle":
+        nxt = cur + STEP
+        new = 0 if nxt > 100 else nxt
+    else:
+        print("usage: o3-kbd-backlight [--no-osd] up|down|cycle|off|restore|on|apply|status|set <0-100>", file=sys.stderr)
+        return 2
+
+    ok = send_brightness(new)
+    if not ok:
+        return 1
+    write_int(STATE_FILE, new)
+    try:
+        os.unlink(SAVED_FILE)
+    except OSError:
+        pass
+    if show:
+        show_osd(new)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

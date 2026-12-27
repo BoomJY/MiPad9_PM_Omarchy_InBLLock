@@ -32,6 +32,8 @@ cleanup() {
   pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-gaze-detect' 2>/dev/null
+  pkill -u "$SUID_" -x owe-render 2>/dev/null
+  pkill -u "$SUID_" -x owed 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
   for d in wireplumber pipewire-pulse pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
   if [ -e /run/o3-drm-session.hall-gpio ]; then
@@ -63,6 +65,7 @@ done
 # /dev/fuse the xdg document portal cannot start.
 chmod 1777 /tmp 2>/dev/null
 chmod 666 /dev/fuse 2>/dev/null
+chmod 666 /dev/nanodev0 2>/dev/null || true
 
 # udev builds the device database that seatd and libinput consult. It runs in a private mount
 # namespace with its own /dev, so it can never chmod/chown the host's device nodes (Android's

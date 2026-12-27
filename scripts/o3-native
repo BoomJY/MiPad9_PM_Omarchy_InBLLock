@@ -587,7 +587,7 @@ desktop_run() {
   fp_start >> "$DLOG" 2>&1
   cam_start >> "$DLOG" 2>&1
   sensor_start >> "$DLOG" 2>&1
-  if [ -f "$BASE/.ai_autostart" ]; then ai_start qwen35-4b-q4 cpu 6 >> "$DLOG" 2>&1; else echo "ai: autostart disabled (touch $BASE/.ai_autostart to enable)" >> "$DLOG"; fi
+  echo "ai: llama-server autostart removed; start on demand: o3-native ai-start [model] [vulkan|cpu] [threads]" >> "$DLOG"
   desktop_backlight &
   # unshare -m: the session gets a private mount namespace (its own /dev/shm tmpfs).
   chroot "$R" /usr/bin/unshare -m /usr/local/bin/o3-drm-session >> "$DLOG" 2>&1

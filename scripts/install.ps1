@@ -1,4 +1,4 @@
-# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.2
+# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.3
 # Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>]
 param([string]$Serial = $env:ADB_SERIAL)
 $ErrorActionPreference = "Stop"
@@ -40,6 +40,9 @@ Invoke-Adb push "$ROOT\scripts\o3-screen-toggle" /data/local/tmp/o3-screen-toggl
 Invoke-Adb push "$ROOT\scripts\o3-lid-watch" /data/local/tmp/o3-lid-watch
 Invoke-Adb push "$ROOT\scripts\o3-idle-guard" /data/local/tmp/o3-idle-guard
 Invoke-Adb push "$ROOT\scripts\o3-auto-brightness" /data/local/tmp/o3-auto-brightness
+Invoke-Adb push "$ROOT\scripts\o3-start-owed" /data/local/tmp/o3-start-owed
+Invoke-Adb push "$ROOT\scripts\o3-kbd-backlight" /data/local/tmp/o3-kbd-backlight
+Invoke-Adb push "$ROOT\scripts\omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
 Invoke-Adb push "$ROOT\scripts\flclash" /data/local/tmp/flclash
 
 $remoteSetup = @'
@@ -56,8 +59,14 @@ mv /data/local/tmp/o3-screen-toggle "$R/home/droid/.local/bin/o3-screen-toggle"
 mv /data/local/tmp/o3-lid-watch "$R/home/droid/.local/bin/o3-lid-watch"
 mv /data/local/tmp/o3-idle-guard "$R/home/droid/.local/bin/o3-idle-guard"
 mv /data/local/tmp/o3-auto-brightness "$R/usr/local/bin/o3-auto-brightness"
-chmod 755 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/usr/local/bin/o3-auto-brightness"
-chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard"
+mv /data/local/tmp/o3-start-owed "$R/home/droid/.local/bin/o3-start-owed"
+mv /data/local/tmp/o3-kbd-backlight "$R/usr/local/bin/o3-kbd-backlight"
+if [ -f "$R/usr/bin/omarchy-brightness-keyboard" ] && ! grep -q o3-kbd-backlight "$R/usr/bin/omarchy-brightness-keyboard" 2>/dev/null; then
+  cp -p "$R/usr/bin/omarchy-brightness-keyboard" "$R/usr/bin/omarchy-brightness-keyboard.o3-orig" 2>/dev/null || true
+fi
+mv /data/local/tmp/omarchy-brightness-keyboard "$R/usr/bin/omarchy-brightness-keyboard"
+chmod 755 "$R/usr/local/bin/o3-kbd-backlight" "$R/usr/bin/omarchy-brightness-keyboard" "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed" "$R/usr/local/bin/o3-auto-brightness"
+chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed"
 mv /data/local/tmp/o3-switch-android.desktop "$R/home/droid/.local/share/applications/o3-switch-android.desktop"
 rm -rf "$R/home/droid/.config/omarchy/plugins/o3.proxy"
 touch /data/local/omarchy/logs/o3-exit.log

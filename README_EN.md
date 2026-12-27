@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.0.3-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.2.zip`** from [**Releases · v1.0.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
+1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** from [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
 2. Connect your temp-rooted tablet and run:
    ```powershell
    # Windows PowerShell
@@ -90,8 +90,10 @@ flowchart LR
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
 | One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
 | Power Management | ✅ | `o3-powerd` + `powerprofilesctl` shim wired into Omarchy battery panel (`power-saver` / `balanced` / `performance`) + `o3-screen-toggle` auto power-saver on screen-off + `o3-lid-watch` lid-close (`SW_LID`) auto screen-off/lock |
+| Auto-brightness / Gaze / Idle Guard | ✅ | `o3_sensor_bridge` (SIP3635 ALS) + `o3-auto-brightness` (smooth ambient curve, +18% gaze boost, 5% absent eco dim after 12s, lock-screen eco dim) + `o3-gaze-detect` (low-power paced Haar face/eye detection) + `o3-idle-guard` (suppresses screensaver/auto-lock while work is running) |
+| Floating Keyboard Backlight | ✅ | `o3-kbd-backlight` drives Nanosic keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD) |
 | Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
-| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support (opt-in autostart via `/data/local/omarchy/.ai_autostart`) |
+| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support; **no startup autostart** — launch on demand inside the session with `o3-native ai-start` / `start_llama_server.sh`, stop with `o3-native ai-stop` |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
 
 ---
@@ -135,6 +137,7 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 - **⏱️ Switch startup time**: Android → Omarchy currently starts subsystems sequentially (~`25–35s`); parallel startup is planned for the next release.
 - **💤 Idle guard**: `o3-idle-guard` holds a persistent `org.freedesktop.ScreenSaver.Inhibit` while local AI inference, agent tasks (`opencode`, etc. including child processes), builds, downloads, media transcoding or sustained CPU/network load is active. It uses a single 1s sampling window, a 45s rolling grace period so bursty work never drops the inhibit, verifies the D-Bus owner to discard stale cookies after a shell restart, and pauses while the screen is off. Does not touch the Stay Awake toggle (`--status` / `--hold N` / `--release`).
 - **🔋 Power & lid**: Top-bar battery icon switches `power-saver / balanced / performance` via `o3-powerd`; `o3-lid-watch` watches `xiaomi-hall` `SW_LID` (`o3-drm-session` puts `lid_hall` in direct GPIO IRQ mode) to auto lock/screen-off when the floating keyboard cover closes and restore brightness when opened (backlight-only, never DPMS).
+- **⌨️ Floating keyboard backlight**: `o3-kbd-backlight` drives the keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD). CLI: `o3-kbd-backlight up|down|cycle|off|restore|status|set <0-100>`.
 
 ---
 

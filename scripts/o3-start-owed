@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# o3-start-owed — start (or heal) the OWE wallpaper daemon inside the Omarchy
+# session. systemd --user does not run in this Android-container desktop, so
+# the packaged owed.service is never started.
+#
+# OWE's renderer (libmpv + OpenGL) MUST run on the Qualcomm/Mali Venus GPU via
+# Mesa Zink; without these env vars it silently falls back to CPU llvmpipe
+# (10 threads, >400% CPU) and gets killed/restarted by the OWE supervisor.
+set -u
+
+ENSURE=0
+FORCE=0
+OWED_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --ensure) ENSURE=1 ;;
+    --force|--restart) FORCE=1 ;;
+    *) OWED_ARGS+=("$arg") ;;
+  esac
+done
+
+export PATH=/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
+  WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -m1 '^wayland-') || true
+  export WAYLAND_DISPLAY
+fi
+
+if [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  HYPRLAND_INSTANCE_SIGNATURE=$(ls "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | grep -v '^\.' | head -n 1) || true
+  export HYPRLAND_INSTANCE_SIGNATURE
+fi
+
+# The session bus lives at a dbus-run-session address, not at $XDG_RUNTIME_DIR/bus.
+# Only inspect processes owned by us to avoid noisy /proc/*/environ permission errors.
+bus_path=${DBUS_SESSION_BUS_ADDRESS:-}
+bus_path=${bus_path#unix:path=}
+bus_path=${bus_path%%,*}
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} || ! -S $bus_path ]]; then
+  for p in $(pgrep -u "$(id -u)" 2>/dev/null); do
+    [ -r "/proc/$p/environ" ] || continue
+    addr=$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -m1 '^DBUS_SESSION_BUS_ADDRESS=unix:path=/' || true)
+    [[ -n $addr ]] || continue
+    candidate=${addr#*=unix:path=}
+    candidate=${candidate%%,*}
+    if [[ -S $candidate ]]; then
+      export DBUS_SESSION_BUS_ADDRESS="${addr#*=}"
+      break
+    fi
+  done
+fi
+
+# Force Venus/Zink GPU rendering for OWE whenever the host Venus server is up.
+# Keep these in sync with VENV in /usr/local/bin/o3-drm-session.
+# VN_PERF / ZINK_DEBUG are Hyprland-specific workarounds; OWE renders ~10% faster
+# without them, so drop any inherited copies.
+unset VN_PERF ZINK_DEBUG
+venus_sock="${VTEST_SOCKET_NAME:-/run/venus/vtest.sock}"
+if [[ -S $venus_sock ]]; then
+  export VTEST_SOCKET_NAME="$venus_sock"
+  export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/virtio_icd.aarch64.json}"
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-zink}"
+  export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+  export HYPRLAND_EGL_NO_MODIFIERS="${HYPRLAND_EGL_NO_MODIFIERS:-1}"
+fi
+# No VAAPI/VDPAU decode exists in this Android container; disable probing.
+export OWE_HWDEC="${OWE_HWDEC:-no}"
+
+# Check whether a running process has the GPU env needed to avoid llvmpipe.
+has_gpu_env() {
+  local pid="$1"
+  [ -n "$pid" ] && [ -r "/proc/$pid/environ" ] || return 1
+  tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx 'GALLIUM_DRIVER=zink' || return 1
+  tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx 'VTEST_SOCKET_NAME=.*' || return 1
+  return 0
+}
+
+if pgrep -x owed >/dev/null 2>&1; then
+  if [ "$FORCE" -eq 0 ]; then
+    if [ "$ENSURE" -eq 0 ]; then
+      exit 0
+    fi
+    op=$(pgrep -x owed | head -n 1)
+    rp=$(pgrep -x owe-render | head -n 1)
+    if has_gpu_env "$op" && { [ -z "$rp" ] || has_gpu_env "$rp"; }; then
+      exit 0
+    fi
+    echo "[$(date '+%F %T')] o3-start-owed: restarting OWE without zink GPU env (owed=$op owe-render=${rp:-none})"
+  fi
+  pkill -x owe-render 2>/dev/null || true
+  pkill -x owed 2>/dev/null || true
+  sleep 0.4
+  pkill -9 -x owe-render 2>/dev/null || true
+  pkill -9 -x owed 2>/dev/null || true
+  rm -f "$XDG_RUNTIME_DIR/owe/owed.sock" "$XDG_RUNTIME_DIR/owe/render.sock"
+fi
+
+if [ "$FORCE" -eq 1 ] || [ "$ENSURE" -eq 1 ]; then
+  mkdir -p "$XDG_RUNTIME_DIR/owe" 2>/dev/null || true
+fi
+exec /usr/bin/owed "${OWED_ARGS[@]}"

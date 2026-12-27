@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.0.2
+# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.0.3
 # Usage: ./install.sh [ADB_SERIAL]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,6 +32,9 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-lid-watch" /data/local/tmp/o3-lid-watch
 "${ADB[@]}" push "$ROOT/scripts/o3-idle-guard" /data/local/tmp/o3-idle-guard
 "${ADB[@]}" push "$ROOT/scripts/o3-auto-brightness" /data/local/tmp/o3-auto-brightness
+"${ADB[@]}" push "$ROOT/scripts/o3-start-owed" /data/local/tmp/o3-start-owed
+"${ADB[@]}" push "$ROOT/scripts/o3-kbd-backlight" /data/local/tmp/o3-kbd-backlight
+"${ADB[@]}" push "$ROOT/scripts/omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
 "${ADB[@]}" push "$ROOT/scripts/flclash" /data/local/tmp/flclash
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
@@ -47,14 +50,28 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
   mv /data/local/tmp/o3-lid-watch \"\$R/home/droid/.local/bin/o3-lid-watch\"
   mv /data/local/tmp/o3-idle-guard \"\$R/home/droid/.local/bin/o3-idle-guard\"
   mv /data/local/tmp/o3-auto-brightness \"\$R/usr/local/bin/o3-auto-brightness\"
-  chmod 755 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/usr/local/bin/o3-auto-brightness\"
-  chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\"
+  mv /data/local/tmp/o3-start-owed \"\$R/home/droid/.local/bin/o3-start-owed\"
+  mv /data/local/tmp/o3-kbd-backlight \"\$R/usr/local/bin/o3-kbd-backlight\"
+  if [ -f \"\$R/usr/bin/omarchy-brightness-keyboard\" ] && ! grep -q o3-kbd-backlight \"\$R/usr/bin/omarchy-brightness-keyboard\" 2>/dev/null; then
+    cp -p \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/usr/bin/omarchy-brightness-keyboard.o3-orig\" 2>/dev/null || true
+  fi
+  mv /data/local/tmp/omarchy-brightness-keyboard \"\$R/usr/bin/omarchy-brightness-keyboard\"
+  chmod 755 \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\"
+  chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\"
   mv /data/local/tmp/o3-switch-android.desktop \"\$R/home/droid/.local/share/applications/o3-switch-android.desktop\"
   rm -rf \"\$R/home/droid/.config/omarchy/plugins/o3.proxy\"
   touch /data/local/omarchy/logs/o3-exit.log
   chown system:982 /data/local/omarchy/logs/o3-exit.log
   chmod 666 /data/local/omarchy/logs/o3-exit.log
   if command -v pacman >/dev/null 2>&1; then chroot \"\$R\" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true; fi
+  for _bin in o3_cam_bridge; do
+    if [ -f \"/data/local/tmp/\$_bin\" ]; then mkdir -p /data/local/omarchy/camera; mv \"/data/local/tmp/\$_bin\" \"/data/local/omarchy/camera/\$_bin\"; chmod 755 \"/data/local/omarchy/camera/\$_bin\"; fi
+  done
+  if [ -f /data/local/tmp/o3_sensor_bridge ]; then mkdir -p /data/local/omarchy/sensors; mv /data/local/tmp/o3_sensor_bridge /data/local/omarchy/sensors/o3_sensor_bridge; chmod 755 /data/local/omarchy/sensors/o3_sensor_bridge; fi
+  if [ -f /data/local/tmp/o3-gaze-detect ]; then mv /data/local/tmp/o3-gaze-detect \"\$R/home/droid/.local/bin/o3-gaze-detect\"; chmod 755 \"\$R/home/droid/.local/bin/o3-gaze-detect\"; chown 1000:982 \"\$R/home/droid/.local/bin/o3-gaze-detect\"; fi
+  if [ -f /data/local/tmp/o3-pw-camera ]; then mv /data/local/tmp/o3-pw-camera \"\$R/usr/local/bin/o3-pw-camera\"; chmod 755 \"\$R/usr/local/bin/o3-pw-camera\"; fi
+  if [ -f /data/local/tmp/haarcascade_frontalface_default.xml ]; then mkdir -p \"\$R/home/droid/.local/share/o3-gaze\"; mv /data/local/tmp/haarcascade_frontalface_default.xml \"\$R/home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml\"; chown -R 1000:982 \"\$R/home/droid/.local/share/o3-gaze\"; fi
+  if [ -f /data/local/tmp/haarcascade_eye.xml ]; then mkdir -p \"\$R/home/droid/.local/share/o3-gaze\"; mv /data/local/tmp/haarcascade_eye.xml \"\$R/home/droid/.local/share/o3-gaze/haarcascade_eye.xml\"; chown -R 1000:982 \"\$R/home/droid/.local/share/o3-gaze\"; fi
 '"
 for p in o3.android o3.camera; do
   "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
