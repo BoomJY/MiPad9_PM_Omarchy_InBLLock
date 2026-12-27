@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""Watch the Xiaomi Pad 9 Pro Max lid hall and auto screen-off/lock on cover close.
+
+The magnetic floating keyboard cover closing over the screen asserts SW_LID=1 on
+the kernel xiaomi-hall input device (lid_hall / GPIO28; table_hall / GPIO27 is
+SW_TABLET_MODE for keyboard folded back or detached). There is no systemd-logind
+in this Android-container desktop, so this daemon supplies the lid-close action:
+
+  SW_LID 1 (closed):  call o3-screen-toggle off (lock + backlight 0 + power-saver)
+  SW_LID 0 (opened):  call o3-screen-toggle on  (restore brightness/profile) if the
+                      previous close put the screen to sleep
+
+Root setup in /usr/local/bin/o3-drm-session puts lid_hall into direct GPIO IRQ mode
+(disable_algo=1) so events arrive even when sensorhub IPC is idle. Never uses DPMS.
+"""
+import argparse
+import fcntl
+import glob
+import os
+import pwd
+import selectors
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+EV_SW = 0x05
+SW_LID = 0x00
+SW_TABLET_MODE = 0x01
+EVIOCGSW_8 = 0x8008451B
+INPUT_EVENT = struct.Struct("llHHi")
+
+BACKLIGHT_BRIGHTNESS = "/sys/class/backlight/panel0-backlight/brightness"
+HALL_SYSFS_CLASS = "/sys/class/hall/xiaomi_hall"
+SCREEN_STATE_FILE = "/tmp/o3_screen_state"
+LID_SLEPT_FLAG = "/tmp/o3_lid_slept"
+DEBOUNCE_S = 0.25
+REOPEN_INTERVAL_S = 2.0
+
+
+def log(msg):
+    print("[%s] %s" % (time.strftime("%F %T"), msg), flush=True)
+
+
+def find_hall_path():
+    """Return /dev/input/eventN for the input device named xiaomi-hall."""
+    for name_path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            with open(name_path, "r", encoding="utf-8") as fh:
+                if fh.read().strip() == "xiaomi-hall":
+                    ev = name_path.split("/")[4]
+                    return os.path.join("/dev/input", ev)
+        except OSError:
+            pass
+    return None
+
+
+def read_switches(fd):
+    """Read current EV_SW bits (SW_LID, SW_TABLET_MODE) via EVIOCGSW."""
+    buf = bytearray(8)
+    fcntl.ioctl(fd, EVIOCGSW_8, buf, True)
+    bits = int.from_bytes(buf, "little")
+    return bool(bits & (1 << SW_LID)), bool(bits & (1 << SW_TABLET_MODE))
+
+
+def decode_sw_events(data):
+    """Yield (code, bool_value) pairs for EV_SW records in raw evdev data."""
+    sz = INPUT_EVENT.size
+    out = []
+    for off in range(0, len(data) - (len(data) % sz), sz):
+        _sec, _usec, ev_type, ev_code, ev_val = INPUT_EVENT.unpack_from(data, off)
+        if ev_type == EV_SW:
+            out.append((ev_code, bool(ev_val)))
+    return out
+
+
+def read_brightness():
+    try:
+        with open(BACKLIGHT_BRIGHTNESS, "r", encoding="utf-8") as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def read_state_file():
+    try:
+        with open(SCREEN_STATE_FILE, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return None
+
+
+def screen_is_on():
+    bl = read_brightness()
+    if bl is not None:
+        return bl > 0
+    state = read_state_file()
+    if state == "off":
+        return False
+    if state == "on":
+        return True
+    return True
+
+
+def lid_slept_flag_set():
+    return os.path.exists(LID_SLEPT_FLAG)
+
+
+def set_lid_slept_flag():
+    try:
+        with open(LID_SLEPT_FLAG, "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+    except OSError as exc:
+        log("failed to write %s: %s" % (LID_SLEPT_FLAG, exc))
+
+
+def clear_lid_slept_flag():
+    try:
+        os.unlink(LID_SLEPT_FLAG)
+    except OSError:
+        pass
+
+
+def toggle_path():
+    home = os.environ.get("HOME", "/home/droid")
+    candidates = [
+        os.path.join(home, ".local", "bin", "o3-screen-toggle"),
+        "/home/droid/.local/bin/o3-screen-toggle",
+        "/usr/local/bin/o3-screen-toggle",
+    ]
+    for p in candidates:
+        if os.path.isfile(p):
+            return p
+    return candidates[0]
+
+
+def run_toggle(mode):
+    path = toggle_path()
+    env = os.environ.copy()
+    env.setdefault("HOME", "/home/droid")
+    env.setdefault("USER", "droid")
+    env.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+    env.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+    env["PATH"] = "/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    cmd = [path, mode]
+    # The watcher may run as root (to reliably read /dev/input/event* across
+    # Android uid/gid mapping); run the screen toggle as droid so omarchy-shell
+    # IPC and /tmp state files belong to the desktop user.
+    if os.geteuid() == 0:
+        try:
+            pw = pwd.getpwnam("droid")
+            uid, gid = pw.pw_uid, pw.pw_gid
+        except KeyError:
+            uid, gid = 1000, 982
+        cmd = ["setpriv", "--reuid=%d" % uid, "--regid=%d" % gid, "--init-groups"] + cmd
+    try:
+        res = subprocess.run(
+            cmd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=10,
+        )
+        out = (res.stdout or "").strip()
+        log("ran %s rc=%d%s" % (" ".join(cmd), res.returncode, (" out=" + out) if out else ""))
+        return res.returncode
+    except Exception as exc:
+        log("failed to run %s: %s" % (" ".join(cmd), exc))
+        return 1
+
+
+class LidWatcher:
+    def __init__(self, dry_run=False):
+        self.dry_run = dry_run
+        self.sel = selectors.DefaultSelector()
+        self.running = True
+        self.hall_fd = None
+        self.hall_path = None
+        self.raw_lid = False
+        self.raw_tablet = False
+        self.stable_lid = False
+        self.pending_lid = None
+        self.pending_since = 0.0
+        self.next_reopen = 0.0
+        self.ever_opened = False
+        self.missing_logged = False
+        self.wake_r = None
+        self.wake_w = None
+
+    def setup_signals(self):
+        self.wake_r, self.wake_w = os.pipe()
+        os.set_blocking(self.wake_r, False)
+        os.set_blocking(self.wake_w, False)
+        self.prev_wakeup = signal.set_wakeup_fd(self.wake_w, warn_on_full_buffer=False)
+        self.sel.register(self.wake_r, selectors.EVENT_READ, lambda fd: os.read(fd, 64))
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "running", False))
+        signal.signal(signal.SIGINT, lambda *_: setattr(self, "running", False))
+
+    def close_hall(self, reason=""):
+        if self.hall_fd is None:
+            return
+        fd = self.hall_fd
+        self.hall_fd = None
+        try:
+            self.sel.unregister(fd)
+        except Exception:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        if reason:
+            log("closed %s (%s)" % (self.hall_path or "xiaomi-hall", reason))
+
+    def open_hall(self):
+        now = time.monotonic()
+        path = find_hall_path()
+        if not path:
+            if not self.missing_logged:
+                log("xiaomi-hall input device not found; retrying every %.0fs" % REOPEN_INTERVAL_S)
+                self.missing_logged = True
+            self.next_reopen = now + REOPEN_INTERVAL_S
+            return False
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as exc:
+            if not self.missing_logged:
+                log("cannot open %s: %s; retrying" % (path, exc))
+                self.missing_logged = True
+            self.next_reopen = now + REOPEN_INTERVAL_S
+            return False
+        try:
+            lid, tablet = read_switches(fd)
+        except OSError:
+            lid, tablet = False, False
+        try:
+            self.sel.register(fd, selectors.EVENT_READ, self.on_hall_read)
+        except Exception:
+            os.close(fd)
+            self.next_reopen = now + REOPEN_INTERVAL_S
+            return False
+        self.hall_fd = fd
+        self.hall_path = path
+        self.missing_logged = False
+        self.raw_lid = lid
+        self.raw_tablet = tablet
+        if not self.ever_opened:
+            self.ever_opened = True
+            self.stable_lid = lid
+            self.pending_lid = None
+            if not lid and lid_slept_flag_set():
+                clear_lid_slept_flag()
+            log("watching %s initial lid_closed=%s tablet_mode=%s" % (path, lid, tablet))
+        else:
+            log("reopened %s lid_closed=%s tablet_mode=%s" % (path, lid, tablet))
+            self.schedule_pending(lid)
+        return True
+
+    def schedule_pending(self, lid):
+        if lid == self.stable_lid:
+            self.pending_lid = None
+            return
+        if self.pending_lid != lid:
+            self.pending_lid = lid
+            self.pending_since = time.monotonic()
+
+    def on_hall_read(self, fd):
+        try:
+            data = os.read(fd, INPUT_EVENT.size * 32)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if not data:
+            self.close_hall("device gone")
+            self.next_reopen = time.monotonic() + REOPEN_INTERVAL_S
+            return
+        for code, val in decode_sw_events(data):
+            if code == SW_LID:
+                if val != self.raw_lid:
+                    self.raw_lid = val
+                    log("xiaomi-hall SW_LID=%d" % (1 if val else 0))
+                    self.schedule_pending(val)
+            elif code == SW_TABLET_MODE:
+                if val != self.raw_tablet:
+                    self.raw_tablet = val
+                    log("xiaomi-hall SW_TABLET_MODE=%d" % (1 if val else 0))
+
+    def apply_transition(self, closed):
+        if closed:
+            was_on = screen_is_on()
+            if not was_on:
+                log("lid closed while screen already off; no action")
+                return
+            log("lid closed (transition): screen_was_on=True")
+            if self.dry_run:
+                log("dry-run: would run o3-screen-toggle off and set %s" % LID_SLEPT_FLAG)
+                return
+            if run_toggle("off") == 0:
+                set_lid_slept_flag()
+        else:
+            log("lid opened (transition): lid_slept=%s screen_on=%s" % (lid_slept_flag_set(), screen_is_on()))
+            if not lid_slept_flag_set():
+                log("screen was not slept by lid; leaving display unchanged")
+                return
+            if screen_is_on():
+                log("screen already on at lid-open; clearing lid-slept flag only")
+                if not self.dry_run:
+                    clear_lid_slept_flag()
+                return
+            if self.dry_run:
+                log("dry-run: would run o3-screen-toggle on and clear %s" % LID_SLEPT_FLAG)
+                return
+            if run_toggle("on") == 0:
+                clear_lid_slept_flag()
+
+    def run(self):
+        self.setup_signals()
+        self.open_hall()
+        try:
+            while self.running:
+                now = time.monotonic()
+                timeout = None
+                if self.pending_lid is not None:
+                    timeout = max(0.0, self.pending_since + DEBOUNCE_S - now)
+                if self.hall_fd is None:
+                    d2 = max(0.0, self.next_reopen - now)
+                    timeout = d2 if timeout is None else min(timeout, d2)
+                events = self.sel.select(timeout=timeout)
+                if not self.running:
+                    break
+                for key, _ in events:
+                    key.data(key.fileobj)
+                now = time.monotonic()
+                if self.hall_fd is None and now >= self.next_reopen:
+                    self.open_hall()
+                if self.pending_lid is not None and now - self.pending_since >= DEBOUNCE_S:
+                    target = self.pending_lid
+                    self.pending_lid = None
+                    if target != self.stable_lid:
+                        self.stable_lid = target
+                        self.apply_transition(target)
+        finally:
+            self.close_hall()
+            if self.wake_r is not None:
+                try:
+                    self.sel.unregister(self.wake_r)
+                except Exception:
+                    pass
+                os.close(self.wake_r)
+            if self.wake_w is not None:
+                signal.set_wakeup_fd(self.prev_wakeup)
+                os.close(self.wake_w)
+
+
+def print_status():
+    path = find_hall_path()
+    lid = tablet = None
+    if path:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                lid, tablet = read_switches(fd)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            print("hall_error: %s" % exc)
+    print("hall_device: %s" % (path or "NOT FOUND"))
+    print("lid_closed: %s" % lid)
+    print("tablet_mode: %s" % tablet)
+    print("backlight_brightness: %s" % read_brightness())
+    print("screen_state_file: %s" % read_state_file())
+    print("lid_slept_flag: %s" % lid_slept_flag_set())
+    print("toggle_bin: %s (%s)" % (toggle_path(), "ok" if os.path.isfile(toggle_path()) else "missing"))
+    algo_path = os.path.join(HALL_SYSFS_CLASS, "disable_algo")
+    try:
+        with open(algo_path, "r", encoding="utf-8") as fh:
+            print("disable_algo: %s" % fh.read().strip())
+    except OSError:
+        print("disable_algo: unreadable (%s)" % algo_path)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Xiaomi Pad 9 lid-hall auto screen-off watcher")
+    ap.add_argument("--status", action="store_true", help="Print current hall/backlight state and exit")
+    ap.add_argument("--dry-run", action="store_true", help="Log transitions without toggling screen")
+    args = ap.parse_args()
+    if args.status:
+        return print_status()
+    LidWatcher(dry_run=args.dry_run).run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

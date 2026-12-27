@@ -29,6 +29,7 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-powerd" /data/local/tmp/o3-powerd
 "${ADB[@]}" push "$ROOT/scripts/powerprofilesctl" /data/local/tmp/powerprofilesctl
 "${ADB[@]}" push "$ROOT/scripts/o3-screen-toggle" /data/local/tmp/o3-screen-toggle
+"${ADB[@]}" push "$ROOT/scripts/o3-lid-watch" /data/local/tmp/o3-lid-watch
 "${ADB[@]}" push "$ROOT/scripts/flclash" /data/local/tmp/flclash
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
@@ -41,8 +42,9 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
   chmod 755 \"\$R/usr/local/bin/o3-hypr-launch\" \"\$R/usr/local/bin/o3-exit\" \"\$R/usr/local/bin/o3-drm-session\" \"\$R/usr/local/bin/o3-powerd\" \"\$R/usr/local/bin/powerprofilesctl\" \"\$R/usr/local/bin/flclash\"
   mkdir -p \"\$R/var/lib/o3-power\" \"\$R/home/droid/.local/bin\" \"\$R/home/droid/.local/share/applications\" \"\$R/home/droid/.config/omarchy/plugins\"
   mv /data/local/tmp/o3-screen-toggle \"\$R/home/droid/.local/bin/o3-screen-toggle\"
-  chmod 755 \"\$R/home/droid/.local/bin/o3-screen-toggle\"
-  chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\"
+  mv /data/local/tmp/o3-lid-watch \"\$R/home/droid/.local/bin/o3-lid-watch\"
+  chmod 755 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\"
+  chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\"
   mv /data/local/tmp/o3-switch-android.desktop \"\$R/home/droid/.local/share/applications/o3-switch-android.desktop\"
   rm -rf \"\$R/home/droid/.config/omarchy/plugins/o3.proxy\"
   touch /data/local/omarchy/logs/o3-exit.log

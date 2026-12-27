@@ -89,7 +89,7 @@ flowchart LR
 | Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
 | One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
-| Power Management | ✅ | `o3-powerd` + `powerprofilesctl` shim wired into Omarchy battery panel (`power-saver` / `balanced` / `performance`) + `o3-screen-toggle` auto power-saver on screen-off |
+| Power Management | ✅ | `o3-powerd` + `powerprofilesctl` shim wired into Omarchy battery panel (`power-saver` / `balanced` / `performance`) + `o3-screen-toggle` auto power-saver on screen-off + `o3-lid-watch` lid-close (`SW_LID`) auto screen-off/lock |
 | Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
 | Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support (opt-in autostart via `/data/local/omarchy/.ai_autostart`) |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
@@ -133,6 +133,7 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 - **🌐 Wi-Fi conflict fix**: Earlier builds spawned a second `vendor wpa_supplicant` alongside `NetworkManager` on re-entry (breaking DNS/video). Fixed in `main` (`e3cbbc9`) via `wifi_start()`.
 - **🤖 Snappier `Qwen3.5` responses**: Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default thinking tokens and output `content` directly.
 - **⏱️ Switch startup time**: Android → Omarchy currently starts subsystems sequentially (~`25–35s`); parallel startup is planned for the next release.
+- **🔋 Power & lid**: Top-bar battery icon switches `power-saver / balanced / performance` via `o3-powerd`; `o3-lid-watch` watches `xiaomi-hall` `SW_LID` (`o3-drm-session` puts `lid_hall` in direct GPIO IRQ mode) to auto lock/screen-off when the floating keyboard cover closes and restore brightness when opened (backlight-only, never DPMS).
 
 ---
 

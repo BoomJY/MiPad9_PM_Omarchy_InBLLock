@@ -28,14 +28,21 @@ SEATD_PID=
 
 cleanup() {
   [ -n "$SEATD_PID" ] && kill "$SEATD_PID" 2>/dev/null
+  pkill -f '[o]3-lid-watch' 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
   for d in wireplumber pipewire-pulse pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
+  if [ -e /run/o3-drm-session.hall-gpio ]; then
+    echo 0 > /sys/class/hall/xiaomi_hall/disable_algo 2>/dev/null || true
+    rm -f /run/o3-drm-session.hall-gpio
+  fi
+  rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log
   pkill -x systemd-udevd 2>/dev/null
   rm -f /run/seatd.sock
 }
 trap cleanup EXIT
 
 rm -rf "$RUN"/wayland-* "$RUN"/hypr "$RUN"/hypr.* /run/seatd.sock
+rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log
 # A Chromium that was running in the previous session is killed together with the compositor
 # and leaves Singleton{Lock,Cookie,Socket} behind; the next launch then refuses to start
 # ("another Chromium process is using this profile"). No Chromium runs this early: clear them.
@@ -66,6 +73,12 @@ sleep 1
 # then runs its rules (input_id only needs /sys capabilities). /sys is a read-only bind mount for
 # the container, which this private mount namespace may remount.
 mount -o remount,bind,rw /sys 2>/dev/null || echo "[o3-drm-session] WARNING: /sys stayed read-only"
+chmod 666 /sys/class/backlight/panel0-backlight/brightness 2>/dev/null || true
+# Switch lid_hall to direct GPIO IRQ mode (with irq_set_irq_wake) so SW_LID
+# events reach o3-lid-watch even if sensorhub IPC is idle while Android is stopped.
+if [ -w /sys/class/hall/xiaomi_hall/disable_algo ]; then
+  echo 1 > /sys/class/hall/xiaomi_hall/disable_algo 2>/dev/null && touch /run/o3-drm-session.hall-gpio 2>/dev/null || true
+fi
 for e in /sys/class/input/event*; do echo add > "$e/uevent" 2>/dev/null; done
 echo add > /sys/class/drm/card0/uevent 2>/dev/null
 # /dev/snd is the same story: without an "add" event udevd never runs the sound rules and
@@ -128,6 +141,13 @@ fi
 if [ -x /home/$SUSER/.local/bin/o3-mic-bridge ] && ! pgrep -f '[o]3-mic-bridge' >/dev/null 2>&1; then
   setpriv --reuid="$SUID_" --regid="$SGID_" --init-groups env -i HOME=/home/$SUSER XDG_RUNTIME_DIR=$RUN PATH=/usr/local/bin:/usr/bin:/bin \
     /home/$SUSER/.local/bin/o3-mic-bridge >>/run/o3-logs/mic-bridge.log 2>&1 </dev/null &
+fi
+# Floating keyboard cover (lid_hall SW_LID) auto screen-off/lock + wake.
+if [ -x /home/$SUSER/.local/bin/o3-lid-watch ] && ! pgrep -f '[o]3-lid-watch' >/dev/null 2>&1; then
+  env -i HOME=/home/$SUSER USER=$SUSER LOGNAME=$SUSER \
+    XDG_RUNTIME_DIR=$RUN OMARCHY_PATH=/usr/share/omarchy \
+    PATH=/usr/share/omarchy/bin:/home/$SUSER/.local/bin:/usr/local/bin:/usr/bin:/bin \
+    /home/$SUSER/.local/bin/o3-lid-watch >>/run/o3-logs/lid-watch.log 2>&1 < /dev/null &
 fi
 if [ -x /usr/local/bin/o3-pw-camera ] && [ -S /run/o3-cam/cam.sock ] && ! pgrep -f '[o]3-pw-camera' >/dev/null 2>&1; then
   (

@@ -99,7 +99,7 @@ chmod +x scripts/install.sh
 | 扬声器 & 麦克风 | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
 | 蓝牙 / 指纹 / 摄像头 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
 | 顶栏状态插件 | ✅ | `o3.android`（二次确认切回 Android）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
-| 电源管理 | ✅ | `o3-powerd` + `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 三档与熄屏自动省电（`o3-screen-toggle`） |
+| 电源管理 | ✅ | `o3-powerd` + `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 三档与熄屏自动省电（`o3-screen-toggle`）；`o3-lid-watch` 监听 `xiaomi-hall` 合盖 `SW_LID` 自动熄屏锁屏/开盖亮屏 |
 | Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
 | 本地 AI（`llama.cpp`） | ✅ | `1.2.0-dev` (`5090ef2`)，原生支持 `qwen35`、`qwen35moe`、`gemma4` |
 | 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`），`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000` |
@@ -143,7 +143,7 @@ chmod +x scripts/install.sh
 - **🌐 Wi-Fi 冲突已修复**：早期版本切回 Omarchy 时可能同时存在 `NetworkManager` 与 `vendor wpa_supplicant` 导致断网（浏览器视频无法加载），最新 `main`（`e3cbbc9`）已在 `wifi_start()` 中修复。
 - **🤖 `Qwen3.5` 首字提速**：默认开启思考模式，调用 API 时加 `"chat_template_kwargs": {"enable_thinking": false}` 可直接秒出正文 `content`。
 - **⏱️ 切换耗时提示**：目前 Android → Omarchy 串行拉起全部基础桥接约 `25–35s`；本地 AI 已改为**按需自启**（默认不拉起以节省内存，`touch /data/local/omarchy/.ai_autostart` 可开启自启）。
-- **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。 
+- **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。**悬浮键盘合盖自动熄屏**：`o3-lid-watch` 监听内核 `xiaomi-hall` 的 `SW_LID` 事件（`o3-drm-session` 自动把 `lid_hall` 切到直接 GPIO IRQ 模式），合上即调 `o3-screen-toggle off`（锁屏 + 背光 0 + 省电），打开若此前由合盖熄屏则自动恢复亮度（纯背光控制，不调 DPMS）。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。
 - **🛡️ 二次确认切换**：顶栏 `Android` 按钮需在 4 秒内连点两次（第一次变为 `再点确认`）才会退出桌面，防止误触切回。
 
 ---
@@ -156,6 +156,7 @@ chmod +x scripts/install.sh
 - [x] Android ↔ Omarchy 双向一键切换（`OmarchySwitch.apk` + `o3.android` 顶栏二次确认按钮）
 - [x] `wifi_start()` 修复 `NetworkManager` 与重复 `wpa_supplicant` 冲突
 - [x] 电源管理 `o3-powerd`（三档模式 + 熄屏省电）与 `FlClash 0.9.7` 顶栏托盘固定
+- [x] 悬浮键盘合盖自动熄屏锁屏（`o3-lid-watch` + `xiaomi-hall` 直接 GPIO IRQ）
 - [x] 低延迟 Hyprland 配置（关闭动画/压暗混合，`scroll_factor=1.0`）与 `o3-shell` 重复手势进程清理
 - [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
 

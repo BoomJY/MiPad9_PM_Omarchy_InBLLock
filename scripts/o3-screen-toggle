@@ -1,30 +1,73 @@
-﻿#!/usr/bin/env bash
-# Toggle the panel on/off (XF86PowerOff, Super+Shift+L).
+#!/usr/bin/env bash
+# Control the panel backlight (XF86PowerOff, Super+Shift+L, o3-lid-watch).
+# Usage: o3-screen-toggle [toggle|off|on]
 # Backlight-only (never DPMS off, which leaves the DSI panel uninitialized on this driver).
-# Also temporarily switches o3-powerd to power-saver while screen is off and restores on wake.
+# Turning off locks Omarchy and temporarily switches o3-powerd to power-saver;
+# turning on restores the saved brightness and previous power profile.
 set -u
+MODE="${1:-toggle}"
+case "$MODE" in
+  toggle|off|on) ;;
+  *) echo "Usage: $0 [toggle|off|on]" >&2; exit 2 ;;
+esac
+
 BL=/sys/class/backlight/panel0-backlight/brightness
 SAVED=/tmp/o3_saved_brightness
 SAVED_PROF=/tmp/o3_saved_power_profile
 STATE=/tmp/o3_screen_state
+LOCK=/tmp/o3_screen_toggle.lock
+LOG=/tmp/o3_screen_toggle.log
 export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export PATH="/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin:${PATH:-}"
 
+log() { echo "$(date '+%F %T') [$$] $*" >> "$LOG" 2>/dev/null || true; }
+
+# Serialize concurrent callers (power key, keybinding, lid watcher).
+if command -v flock >/dev/null 2>&1; then
+  exec 9>>"$LOCK"
+  flock -x 9 2>/dev/null || true
+fi
+
 cur=$(cat "$BL" 2>/dev/null || echo 0)
-if [ "$cur" -gt 0 ] 2>/dev/null; then
+case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+
+want_off=0
+case "$MODE" in
+  off)
+    [ "$cur" -gt 0 ] && want_off=1
+    ;;
+  on)
+    if [ "$cur" -gt 0 ]; then
+      echo on > "$STATE"
+      exit 0
+    fi
+    ;;
+  toggle)
+    if [ "$cur" -gt 0 ]; then want_off=1; fi
+    ;;
+esac
+
+if [ "$want_off" -eq 1 ]; then
   echo "$cur" > "$SAVED"
   if command -v powerprofilesctl >/dev/null 2>&1; then
     prev=$(powerprofilesctl get 2>/dev/null || true)
     [ -n "$prev" ] && echo "$prev" > "$SAVED_PROF"
     powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
   fi
-  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell lock lock >/dev/null 2>&1 &
+  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell lock lock >/dev/null 2>&1 9>&- &
   sleep 0.15
   echo 0 > "$BL" 2>/dev/null
   echo off > "$STATE"
+  log "off mode=$MODE brightness=$cur"
 else
+  if [ "$MODE" = off ]; then
+    echo off > "$STATE"
+    log "off (already off)"
+    exit 0
+  fi
   val=$(cat "$SAVED" 2>/dev/null || echo 0)
+  case "$val" in ''|*[!0-9]*) val=0 ;; esac
   [ "$val" -gt 0 ] 2>/dev/null || val=2400
   if [ -f "$SAVED_PROF" ] && command -v powerprofilesctl >/dev/null 2>&1; then
     prev=$(cat "$SAVED_PROF" 2>/dev/null || echo balanced)
@@ -33,4 +76,5 @@ else
   fi
   echo "$val" > "$BL" 2>/dev/null
   echo on > "$STATE"
+  log "on mode=$MODE brightness=$val"
 fi
