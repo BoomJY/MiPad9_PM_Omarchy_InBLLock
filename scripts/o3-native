@@ -254,6 +254,12 @@ s.connect("/run/wpa-sock/wlan0")
 s.sendall(b"SELECT_NETWORK 0\n")'
 
 wifi_start() {
+  if pgrep -x NetworkManager >/dev/null 2>&1; then
+    echo "wifi: NetworkManager active, skipping duplicate vendor wpa_supplicant"
+    ip link set wlan0 up 2>/dev/null || true
+    chroot "$R" /usr/bin/nmcli dev connect wlan0 >/dev/null 2>&1 || true
+    return 0
+  fi
   [ -f "$WIFI_CONF" ] || { echo "wifi: no saved network ($WIFI_CONF)"; return 0; }
   SSID=$(grep '^ssid=' "$WIFI_CONF" 2>/dev/null | cut -d= -f2-)
   PSK=$(grep '^psk=' "$WIFI_CONF" 2>/dev/null | cut -d= -f2-)
