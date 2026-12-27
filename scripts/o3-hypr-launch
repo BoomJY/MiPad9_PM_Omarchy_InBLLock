@@ -22,7 +22,7 @@ if [ -x "$_ldir/o3-gaze-detect" ] && ! pgrep -f '[o]3-gaze-detect' >/dev/null 2>
     --eye /home/droid/.local/share/o3-gaze/haarcascade_eye.xml \
     --socket /run/o3-cam/cam.sock \
     --state /run/o3-cam/gaze_state.json \
-    --size 320x240 --interval-ms 1200 --daemon \
+    --size 320x240 --interval-ms 600 --slow-interval-ms 1000 --pace-ms 450 --daemon \
     >>"$_logs/gaze.log" 2>&1 < /dev/null &
 fi
 

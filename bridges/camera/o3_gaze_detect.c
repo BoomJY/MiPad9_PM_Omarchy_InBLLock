@@ -30,6 +30,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -464,6 +465,10 @@ typedef struct {
     float score;
     int fx, fy, fw, fh;
     int eyes;
+    bool raw_face;
+    float raw_score;
+    bool looking;
+    float absent_s;
 } GazeResult;
 
 static GazeResult analyze_frame_nv12(const HaarCascade *face_c, const HaarCascade *eye_c,
@@ -551,17 +556,29 @@ static int load_pgm(const char *path, uint8_t **out, int *w, int *h) {
     return 0;
 }
 
-static int write_json_state(const char *path, const GazeResult *r, double now) {
+static int write_json_state_full(const char *path, const GazeResult *r, double now,
+                                 bool available, bool looking, float absent_s) {
     if (!path || !path[0]) return 0;
     char tmp[128];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE *fp = fopen(tmp, "w");
     if (!fp) return -1;
-    fprintf(fp, "{\"ts\":%.3f,\"face\":%s,\"score\":%.3f,\"eyes\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}\n",
-            now, r->face ? "true" : "false", r->score, r->eyes, r->fx, r->fy, r->fw, r->fh);
+    fprintf(fp,
+            "{\"ts\":%.3f,\"available\":%s,\"face\":%s,\"score\":%.3f,\"eyes\":%d,"
+            "\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"raw_face\":%s,\"raw_score\":%.3f,"
+            "\"looking\":%s,\"absent_s\":%.1f}\n",
+            now, available ? "true" : "false",
+            r->face ? "true" : "false", r->score, r->eyes,
+            r->fx, r->fy, r->fw, r->fh,
+            r->raw_face ? "true" : "false", r->raw_score,
+            looking ? "true" : "false", absent_s);
     fclose(fp);
     rename(tmp, path);
     return 0;
+}
+
+static int write_json_state(const char *path, const GazeResult *r, double now) {
+    return write_json_state_full(path, r, now, true, r->face && r->score >= 0.60f, r->absent_s);
 }
 
 static volatile int g_running = 1;
@@ -576,38 +593,52 @@ static int read_int_file(const char *path, int def) {
     return v;
 }
 
+/* Direct Hyprland IPC query: connect to .socket.sock and send "locked". */
+static int hypr_query_locked(const char *sock_path) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 250000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un un;
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+    snprintf(un.sun_path, sizeof(un.sun_path), "%s", sock_path);
+    if (connect(fd, (struct sockaddr *)&un, sizeof(un)) != 0) {
+        close(fd);
+        return 0;
+    }
+    const char cmd[] = "locked";
+    if (send(fd, cmd, sizeof(cmd) - 1, MSG_NOSIGNAL) < 0) {
+        close(fd);
+        return 0;
+    }
+    char out[64] = {0};
+    ssize_t n = recv(fd, out, sizeof(out) - 1, 0);
+    close(fd);
+    if (n <= 0) return 0;
+    return strncmp(out, "true", 4) == 0 ? 1 : 0;
+}
+
 static int is_hypr_locked_cached(void) {
     static double last_t = 0.0;
     static int last_v = 0;
     double now = now_sec();
-    if (now - last_t < 1.2) return last_v;
+    if (now - last_t < 1.5) return last_v;
     last_t = now;
+    last_v = 0;
     const char *xdg = getenv("XDG_RUNTIME_DIR");
     if (!xdg || !xdg[0]) xdg = "/run/user/1000";
     char hypr_dir[256];
     snprintf(hypr_dir, sizeof(hypr_dir), "%s/hypr", xdg);
     DIR *d = opendir(hypr_dir);
-    if (!d) { last_v = 0; return 0; }
+    if (!d) return 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.') continue;
         char sock[512];
         snprintf(sock, sizeof(sock), "%s/%s/.socket.sock", hypr_dir, de->d_name);
         if (access(sock, F_OK) != 0) continue;
-        char cmd[640];
-        snprintf(cmd, sizeof(cmd),
-                 "HYPRLAND_INSTANCE_SIGNATURE='%s' XDG_RUNTIME_DIR='%s' hyprctl locked 2>/dev/null",
-                 de->d_name, xdg);
-        FILE *fp = popen(cmd, "r");
-        if (fp) {
-            char out[64] = {0};
-            if (fgets(out, sizeof(out), fp)) {
-                last_v = (strncmp(out, "true", 4) == 0) ? 1 : 0;
-            } else {
-                last_v = 0;
-            }
-            pclose(fp);
-        }
+        last_v = hypr_query_locked(sock);
         break;
     }
     closedir(d);
@@ -645,7 +676,9 @@ int main(int argc, char **argv) {
     const char *sock_path = "/run/o3-cam/cam.sock";
     const char *state_path = "/tmp/o3_gaze_state.json";
     int cam_w = 320, cam_h = 240;
-    int interval_ms = 1200;
+    int interval_ms = 700;
+    int slow_interval_ms = 1400;
+    int pace_ms = 350;
     int max_frames = 3;
     bool do_daemon = false;
 
@@ -657,9 +690,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc) state_path = argv[++i];
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) sscanf(argv[++i], "%dx%d", &cam_w, &cam_h);
         else if (strcmp(argv[i], "--interval-ms") == 0 && i + 1 < argc) interval_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--slow-interval-ms") == 0 && i + 1 < argc) slow_interval_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--pace-ms") == 0 && i + 1 < argc) pace_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--max-frames") == 0 && i + 1 < argc) max_frames = atoi(argv[++i]);
         else if (strcmp(argv[i], "--daemon") == 0) do_daemon = true;
     }
+    if (slow_interval_ms < interval_ms) slow_interval_ms = interval_ms;
+    if (pace_ms < 0) pace_ms = 0;
 
     HaarCascade face_c, eye_c;
     if (load_cascade_xml(face_xml, &face_c) != 0) return 1;
@@ -680,6 +717,9 @@ int main(int argc, char **argv) {
         uint8_t *nv12 = (uint8_t *)calloc(1, nvsz);
         memcpy(nv12, gray, (size_t)w * (size_t)h);
         GazeResult gr = analyze_frame_nv12(&face_c, eye_ptr, nv12, w, h);
+        gr.raw_face = gr.face;
+        gr.raw_score = gr.score;
+        gr.looking = gr.face && gr.score >= 0.60f;
         printf("gaze face=%d score=%.3f eyes=%d box=(%d,%d,%d,%d)\n", gr.face, gr.score, gr.eyes, gr.fx, gr.fy, gr.fw, gr.fh);
         free(nv12); free(gray);
         return nf > 0 ? 0 : 3;
@@ -695,10 +735,27 @@ int main(int argc, char **argv) {
         GazeResult empty;
         memset(&empty, 0, sizeof(empty));
         int backoff_ms = interval_ms;
+        /* Temporal hysteresis state: smooths single-frame detector dropouts so
+         * face/looking state and brightness never chatter. */
+        bool present = false;
+        double last_face_seen = 0.0;
+        double last_raw_face = 0.0;
+        double last_look_seen = 0.0;
+        int consec_raw_face = 0;
+        int consec_miss = 0;
+        float smooth_score = 0.0f;
+        int hold_x = 0, hold_y = 0, hold_w = 0, hold_h = 0;
+        int hold_eyes = 0;
+        double absent_since = 0.0;
+        bool have_absent_since = false;
+
         while (g_running) {
             if (!screen_is_active()) {
-                write_json_state(state_path, &empty, now_sec());
-                usleep(800 * 1000);
+                present = false; consec_raw_face = 0; consec_miss = 0;
+                last_face_seen = last_raw_face = last_look_seen = 0.0;
+                have_absent_since = false;
+                write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
+                usleep(600 * 1000);
                 continue;
             }
             int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -709,23 +766,26 @@ int main(int argc, char **argv) {
             snprintf(un.sun_path, sizeof(un.sun_path), "%s", sock_path);
             if (connect(fd, (struct sockaddr *)&un, sizeof(un)) != 0) {
                 close(fd);
-                write_json_state(state_path, &empty, now_sec());
-                usleep((useconds_t)1000 * 1000);
+                write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
+                usleep((useconds_t)500 * 1000);
                 continue;
             }
             uint8_t req[20];
             memcpy(req, "O3RQ", 4);
-            int32_t v[4] = { -1, cam_w, cam_h, -1 }; /* persistent low-priority stream */
+            /* Negative max_frames requests persistent low-priority streaming;
+             * <= -10 encodes the per-frame pacing in milliseconds. */
+            int32_t mf = (pace_ms >= 10) ? -pace_ms : -1;
+            int32_t v[4] = { -1, cam_w, cam_h, mf };
             memcpy(req + 4, v, 16);
             if (write(fd, req, sizeof(req)) != (ssize_t)sizeof(req)) {
                 close(fd);
-                usleep((useconds_t)1000 * 1000);
+                usleep((useconds_t)500 * 1000);
                 continue;
             }
             uint8_t hdr[16];
             if (recv_all(fd, hdr, sizeof(hdr)) != 0 || memcmp(hdr, "O3CM", 4) != 0) {
                 close(fd);
-                write_json_state(state_path, &empty, now_sec());
+                write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
                 usleep((useconds_t)backoff_ms * 1000);
                 continue;
             }
@@ -735,27 +795,90 @@ int main(int argc, char **argv) {
             uint8_t *nv12 = (uint8_t *)malloc(fbytes);
             if (!nv12) { close(fd); break; }
             double last_analyze = 0.0;
-            GazeResult last_res = empty;
             while (g_running && screen_is_active()) {
                 uint32_t flen = 0;
                 if (recv_all(fd, &flen, 4) != 0 || flen != fbytes) break;
                 if (recv_all(fd, nv12, fbytes) != 0) break;
                 double now = now_sec();
-                if (now - last_analyze >= (double)interval_ms / 1000.0) {
-                    last_analyze = now;
-                    last_res = analyze_frame_nv12(&face_c, eye_ptr, nv12, (int)fw, (int)fh);
-                    write_json_state(state_path, &last_res, now);
+                double active_int = (double)interval_ms / 1000.0;
+                double slow_int = (double)slow_interval_ms / 1000.0;
+                double cur_int = (present || (last_face_seen > 0.0 && now - last_face_seen < 6.0))
+                                   ? active_int : slow_int;
+                if (now - last_analyze < cur_int) continue;
+                last_analyze = now;
+                GazeResult raw = analyze_frame_nv12(&face_c, eye_ptr, nv12, (int)fw, (int)fh);
+                raw.raw_face = raw.face;
+                raw.raw_score = raw.score;
+                bool raw_look = raw.face && raw.score >= 0.60f && (raw.eyes >= 1 || raw.score >= 0.68f);
+                if (raw.face) {
+                    consec_raw_face++;
+                    consec_miss = 0;
+                    last_raw_face = now;
+                    if (!present) {
+                        /* Acquire quickly on a strong hit, or after 2 consecutive hits. */
+                        if (raw.score >= 0.78f || consec_raw_face >= 2) {
+                            present = true;
+                            hold_x = raw.fx; hold_y = raw.fy; hold_w = raw.fw; hold_h = raw.fh;
+                            hold_eyes = raw.eyes;
+                            smooth_score = raw.score;
+                            have_absent_since = false;
+                        }
+                    } else {
+                        hold_x = raw.fx; hold_y = raw.fy; hold_w = raw.fw; hold_h = raw.fh;
+                        hold_eyes = raw.eyes;
+                        smooth_score = smooth_score * 0.45f + raw.score * 0.55f;
+                    }
+                } else {
+                    consec_raw_face = 0;
+                    consec_miss++;
                 }
+                if (raw_look) {
+                    last_look_seen = now;
+                }
+                if (present) {
+                    if (raw.face) last_face_seen = now;
+                    /* Hold presence through brief dropouts; clear only after
+                     * 3.0s without any raw face hit (and at least 2 misses). */
+                    if (now - last_raw_face > 3.0 && consec_miss >= 2) {
+                        present = false;
+                        absent_since = now;
+                        have_absent_since = true;
+                        smooth_score = 0.0f;
+                        hold_eyes = 0;
+                    }
+                } else {
+                    if (!have_absent_since) { absent_since = now; have_absent_since = true; }
+                }
+                bool looking = present && last_look_seen > 0.0 && (now - last_look_seen <= 2.8);
+                float absent_s = 0.0f;
+                if (present) absent_s = 0.0f;
+                else if (have_absent_since) absent_s = (float)(now - absent_since);
+                GazeResult out;
+                memset(&out, 0, sizeof(out));
+                out.face = present;
+                out.score = present ? smooth_score : 0.0f;
+                out.eyes = present ? hold_eyes : 0;
+                out.fx = present ? hold_x : 0;
+                out.fy = present ? hold_y : 0;
+                out.fw = present ? hold_w : 0;
+                out.fh = present ? hold_h : 0;
+                out.raw_face = raw.face;
+                out.raw_score = raw.score;
+                out.looking = looking;
+                out.absent_s = absent_s;
+                write_json_state_full(state_path, &out, now, true, looking, absent_s);
             }
             if (!screen_is_active()) {
-                last_res = empty;
-                write_json_state(state_path, &empty, now_sec());
+                present = false;
+                write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
             }
             free(nv12);
             close(fd);
+            /* briefly signal unavailable while yielding/reconnecting */
+            write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
             usleep(300 * 1000);
         }
-        write_json_state(state_path, &empty, now_sec());
+        write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
         return 0;
     }
 

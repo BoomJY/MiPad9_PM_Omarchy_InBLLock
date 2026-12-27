@@ -8,20 +8,21 @@ while useful work is running, without touching Omarchy's own "Stay Awake" toggle
 
 Signals that count as active work:
   1. Explicit hold file /tmp/o3_idle_guard_hold (or --hold SECONDS)
-  2. Named foreground workload processes (local AI, video/audio transcode,
-     package builds, downloads, agent CLIs, etc.)
-  3. Sustained system-wide CPU load (configurable threshold, time-averaged)
-  4. Sustained network RX/TX throughput
-  5. Active playback of media players (paused/idle players don't count)
+  2. Named foreground workload processes (downloads, builds, transcodes, ...)
+  3. Active agent / media / local-AI processes measured over a single 1s window
+     (including child processes spawned by coding agents such as opencode)
+  4. System-wide CPU load above the threshold
+  5. Network RX/TX throughput above the threshold
 
-When no work is detected for RELEASE_GRACE seconds, the inhibit is released so
-normal idle/screensaver behavior resumes. A crashed guard automatically drops
-its inhibit because the D-Bus connection closes.
+The inhibitor is held for a rolling grace window (default 45s) after the last
+observed activity, so bursty agent/download workloads do not drop the inhibit
+between pauses. The D-Bus owner is checked so a Quickshell/idle-service restart
+cannot silently leave the guard holding a stale cookie. A crashed guard drops
+its inhibit automatically because the D-Bus connection closes.
 """
 import argparse
 import os
 import signal
-import subprocess
 import sys
 import time
 
@@ -29,6 +30,9 @@ import time
 SS_DEST = "org.freedesktop.ScreenSaver"
 SS_PATH = "/org/freedesktop/ScreenSaver"
 SS_IFACE = "org.freedesktop.ScreenSaver"
+DBUS_DEST = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
+DBUS_IFACE = "org.freedesktop.DBus"
 
 HOLD_FILE = "/tmp/o3_idle_guard_hold"
 STATE_FILE = "/tmp/o3_idle_guard_state.json"
@@ -41,15 +45,19 @@ WORK_PROCESSES = {
     "pacman", "makepkg", "paru", "yay", "gcc", "g++", "cc1", "cc1plus",
     "clang", "clang++", "ld", "ld.lld", "ninja", "make", "cmake", "meson",
     "cargo", "rustc", "go", "zig", "npm", "pnpm",
-    "aria2c", "rsync", "rclone",
+    "aria2c", "rsync", "rclone", "curl", "wget", "git",
     "llama-cli", "llama-bench", "o3_npu_llm_fast",
 }
-# Processes that may sit idle (players, servers): only count when actively burning
-# substantial CPU during the sampling window.
-TRACKED_ACTIVE_CPU = {
-    "ffmpeg", "mpv", "vlc", "llama-server",
+# Long-lived processes that may sit idle: only count while actively burning CPU
+# during the sampling window.
+TRACKED_CPU_THRESH = {
+    "ffmpeg": 50,
+    "mpv": 50,
+    "vlc": 50,
+    "llama-server": 20,
 }
-# Never count these even if name collides
+AGENT_PROCESSES = {"opencode", "claude", "codex", "aider", "gemini", "crush"}
+# Never count these even if a name collides
 NEVER_COUNT = {
     "o3-idle-guard", "o3-auto-brightness", "o3-gaze-detect", "o3-gaze",
     "o3-lid-watch", "o3-powerd", "o3_cam_bridge", "o3-pw-camera",
@@ -61,9 +69,9 @@ NEVER_COUNT = {
     "python3", "python",
 }
 
-CPU_AUTO_WAKE = 35.0  # percent of total CPU across all cores
-NET_KBPS_THRESH = 1024.0  # KiB/s sustained RX+TX
-PER_PROC_TICK_THRESH = 50  # user+HZ ticks (500ms CPU) in 1s window
+CPU_AUTO_WAKE = 45.0  # percent of total CPU across all cores
+NET_KBPS_THRESH = 256.0  # KiB/s sustained RX+TX over the sample window
+SAMPLE_WINDOW_S = 1.0
 
 
 def log(msg):
@@ -76,6 +84,8 @@ class DbusInhibitor:
     def __init__(self):
         self.conn = None
         self.cookie = None
+        self.owner = None
+        self.last_fail_log = 0.0
 
     def _ensure_conn(self):
         if self.conn is not None:
@@ -92,6 +102,42 @@ class DbusInhibitor:
             log("D-Bus unavailable: %s" % exc)
             self.conn = None
             return False
+
+    def _query_owner(self):
+        if self.conn is None:
+            return None
+        try:
+            res = self.conn.call_sync(
+                DBUS_DEST,
+                DBUS_PATH,
+                DBUS_IFACE,
+                "GetNameOwner",
+                self.GLib.Variant("(s)", (SS_DEST,)),
+                self.GLib.VariantType.new("(s)"),
+                self.Gio.DBusCallFlags.NONE,
+                1500,
+                None,
+            )
+            (owner,) = res.unpack()
+            return str(owner) if owner else None
+        except Exception:
+            return None
+
+    def owner_alive(self):
+        """Return True if our inhibit cookie still belongs to the live idle service."""
+        if self.cookie is None:
+            return True
+        cur = self._query_owner()
+        if cur is None or self.owner is None or cur != self.owner:
+            return False
+        return True
+
+    def invalidate(self):
+        """Drop a cookie whose owner vanished (e.g. Quickshell restarted)."""
+        if self.cookie is not None:
+            log("screensaver service owner changed; dropping stale cookie=%d" % self.cookie)
+        self.cookie = None
+        self.owner = None
 
     def inhibit(self, app_name, reason):
         if self.cookie is not None:
@@ -112,11 +158,17 @@ class DbusInhibitor:
             )
             (cookie,) = res.unpack()
             self.cookie = int(cookie)
-            log("inhibit acquired cookie=%d (%s)" % (self.cookie, reason))
+            self.owner = self._query_owner()
+            log("inhibit acquired cookie=%d owner=%s (%s)" % (self.cookie, self.owner, reason))
             return True
         except Exception as exc:
-            log("Inhibit failed: %s" % exc)
+            now = time.monotonic()
+            if now - self.last_fail_log >= 15.0:
+                self.last_fail_log = now
+                log("Inhibit failed: %s" % exc)
             self.conn = None
+            self.cookie = None
+            self.owner = None
             return False
 
     def uninhibit(self):
@@ -124,6 +176,7 @@ class DbusInhibitor:
             return
         cookie = self.cookie
         self.cookie = None
+        self.owner = None
         if self.conn is None:
             return
         try:
@@ -142,11 +195,17 @@ class DbusInhibitor:
         except Exception as exc:
             log("UnInhibit failed: %s" % exc)
             # Connection may be dead; recreate on next inhibit
+            try:
+                self.conn.close_sync(None)
+            except Exception:
+                pass
             self.conn = None
 
 
-def _read_proc_names():
-    names = []
+def _snapshot_procs():
+    """Return {pid: (comm, ppid, cmdline_lower, total_ticks)}.
+    Only reads cmdline for agent processes to keep the sampler lightweight."""
+    out = {}
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
@@ -154,98 +213,27 @@ def _read_proc_names():
         if pid == os.getpid():
             continue
         try:
-            with open("/proc/%d/comm" % pid, "r", encoding="utf-8", errors="ignore") as fh:
-                comm = fh.read().strip()
-            names.append((pid, comm))
-        except OSError:
-            continue
-    return names
-
-
-def detect_workload():
-    """Return (busy: bool, reason: str)."""
-    now = time.time()
-
-    # 1. Explicit hold file with optional expiry timestamp
-    if os.path.exists(HOLD_FILE):
-        try:
-            raw = open(HOLD_FILE, "r", encoding="utf-8").read().strip()
-            until = float(raw) if raw else 0.0
-            if until <= 0 or now < until:
-                return True, "manual hold"
-        except (OSError, ValueError):
-            return True, "manual hold"
-
-    # 2. Named foreground workload processes
-    for pid, comm in _read_proc_names():
-        if comm in NEVER_COUNT:
-            continue
-        if comm in WORK_PROCESSES:
-            return True, "process %s(%d)" % (comm, pid)
-
-    # 3. Tracked long-lived apps (players, LLM servers): measure CPU delta
-    #    across a short window so idle instances do not pin the screen awake.
-    snap1 = {}
-    for pid, comm in _read_proc_names():
-        if comm in TRACKED_ACTIVE_CPU:
-            t = _proc_cpu_ticks(pid)
-            if t is not None:
-                snap1[pid] = (comm, t)
-    if snap1:
-        time.sleep(1.0)
-        for pid, (comm, t1) in snap1.items():
-            t2 = _proc_cpu_ticks(pid)
-            if t2 is None:
+            with open("/proc/%d/stat" % pid, "r", encoding="utf-8", errors="ignore") as fh:
+                raw = fh.read()
+            lpar = raw.find("(")
+            rpar = raw.rfind(")")
+            if lpar < 0 or rpar < 0:
                 continue
-            delta = t2 - t1
-            # llama-server idle is near 0; active inference with 4-6 threads is >>100 ticks/s
-            thresh = 20 if comm == "llama-server" else PER_PROC_TICK_THRESH
-            if delta >= thresh:
-                return True, "active %s(%d) +%d ticks/1s" % (comm, pid, delta)
-
-    # 4. Sustained CPU load via /proc/stat delta
-    try:
-        st1 = _read_cpu_stat()
-        time.sleep(1.0)
-        st2 = _read_cpu_stat()
-        dtot = st2[0] - st1[0]
-        didle = st2[1] - st1[1]
-        if dtot > 0:
-            busy_pct = 100.0 * (1.0 - (didle / dtot))
-            if busy_pct >= CPU_AUTO_WAKE:
-                return True, "cpu %.1f%%" % busy_pct
-    except OSError:
-        pass
-
-    # 5. Sustained network throughput via /proc/net/dev delta
-    try:
-        rx1, tx1 = _read_net_bytes()
-        time.sleep(0.5)
-        rx2, tx2 = _read_net_bytes()
-        rate_kb = ((rx2 - rx1) + (tx2 - tx1)) / 1024.0 / 0.5
-        if rate_kb >= NET_KBPS_THRESH:
-            return True, "network %.0f KiB/s" % rate_kb
-    except OSError:
-        pass
-
-    return False, "idle"
-
-
-def _proc_cpu_ticks(pid):
-    try:
-        with open("/proc/%d/stat" % pid, "r", encoding="utf-8", errors="ignore") as fh:
-            parts = fh.read().rsplit(")", 1)[1].split()
-        return int(parts[11]) + int(parts[12])
-    except (OSError, IndexError, ValueError):
-        return None
-
-
-def _proc_cmdline(pid):
-    try:
-        with open("/proc/%d/cmdline" % pid, "rb") as fh:
-            return fh.read().replace(b"\x00", b" ").decode("utf-8", "ignore").lower()
-    except OSError:
-        return ""
+            comm = raw[lpar + 1:rpar]
+            rest = raw[rpar + 1:].split()
+            ppid = int(rest[1])
+            ticks = int(rest[11]) + int(rest[12])
+            cmd = ""
+            if comm in AGENT_PROCESSES:
+                try:
+                    with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                        cmd = fh.read().replace(b"\x00", b" ").decode("utf-8", "ignore").lower()
+                except OSError:
+                    cmd = ""
+            out[pid] = (comm, ppid, cmd, ticks)
+        except (OSError, IndexError, ValueError):
+            continue
+    return out
 
 
 def _read_cpu_stat():
@@ -264,8 +252,7 @@ def _read_net_bytes():
             if ":" not in line:
                 continue
             iface, data = line.split(":", 1)
-            iface = iface.strip()
-            if iface == "lo":
+            if iface.strip() == "lo":
                 continue
             parts = data.split()
             if len(parts) >= 16:
@@ -274,7 +261,156 @@ def _read_net_bytes():
     return rx, tx
 
 
-def _write_state(busy, reason, held):
+def _descendants(procs, roots):
+    children = {}
+    for pid, (_comm, ppid, _cmd, _ticks) in procs.items():
+        children.setdefault(ppid, []).append(pid)
+    seen = set()
+    stack = list(roots)
+    while stack:
+        p = stack.pop()
+        for c in children.get(p, ()):
+            if c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return seen
+
+
+def screen_is_off():
+    """Return True while the panel is intentionally off/lidded (no need to inhibit)."""
+    if os.path.exists("/tmp/o3_lid_slept"):
+        return True
+    try:
+        with open("/tmp/o3_screen_state", "r", encoding="utf-8") as fh:
+            if fh.read().strip() == "off":
+                return True
+    except OSError:
+        pass
+    try:
+        with open(BACKLIGHT, "r", encoding="utf-8") as fh:
+            if int(fh.read().strip()) <= 0:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def _check_quick(procs):
+    """Cheap checks that don't require the 1s sampling window."""
+    now = time.time()
+    if os.path.exists(HOLD_FILE):
+        try:
+            raw = open(HOLD_FILE, "r", encoding="utf-8").read().strip()
+            until = float(raw) if raw else 0.0
+            if until <= 0 or now < until:
+                return True, "manual hold"
+        except (OSError, ValueError):
+            return True, "manual hold"
+
+    for pid, (comm, _ppid, _cmd, _ticks) in procs.items():
+        if comm in NEVER_COUNT:
+            continue
+        if comm in WORK_PROCESSES:
+            return True, "process %s(%d)" % (comm, pid)
+    return False, ""
+
+
+def detect_workload():
+    """Return (busy: bool, reason: str) using a single shared sampling window."""
+    procs1 = _snapshot_procs()
+    quick_busy, quick_reason = _check_quick(procs1)
+    if quick_busy:
+        return True, quick_reason
+
+    try:
+        cpu1 = _read_cpu_stat()
+        net1 = _read_net_bytes()
+    except OSError:
+        cpu1 = net1 = None
+    t0 = time.monotonic()
+    time.sleep(SAMPLE_WINDOW_S)
+    dt = max(0.2, time.monotonic() - t0)
+    procs2 = _snapshot_procs()
+    # Re-check cheap signals right after the window (short commands may have finished)
+    quick_busy, quick_reason = _check_quick(procs2)
+    if quick_busy:
+        return True, quick_reason
+
+    # 1. Tracked long-lived processes (agents, players, LLM server)
+    agent_roots = [pid for pid, (comm, _pp, _cmd, _tk) in procs2.items()
+                   if comm in AGENT_PROCESSES]
+    descendants = _descendants(procs2, agent_roots)
+
+    agent_ticks = 0
+    max_single = 0.0
+    for pid in agent_roots:
+        _comm, _pp, _cmd, ticks = procs2[pid]
+        prev = procs1.get(pid)
+        if prev is not None and ticks > prev[3]:
+            d = ticks - prev[3]
+            agent_ticks += d
+            if d / dt > max_single:
+                max_single = d / dt
+    if agent_roots:
+        rate = agent_ticks / dt
+        # Idle opencode TUI uses ~15-27 ticks/s across all instances; an actively
+        # working agent spikes noticeably higher (or spawns busy children).
+        if rate >= 38.0 or max_single >= 22.0:
+            return True, "agents +%d ticks/%.1fs (max %.0f)" % (agent_ticks, dt, max_single)
+
+    for pid, (comm, _pp, cmd, ticks) in procs2.items():
+        if comm in NEVER_COUNT or comm in AGENT_PROCESSES:
+            continue
+        if comm in TRACKED_CPU_THRESH:
+            prev = procs1.get(pid)
+            if prev is None:
+                continue
+            delta = ticks - prev[3]
+            thresh = TRACKED_CPU_THRESH[comm]
+            if delta / dt >= thresh:
+                return True, "active %s(%d) +%d ticks/%.1fs" % (
+                    comm, pid, delta, dt)
+    for pid in descendants:
+        comm, _pp, _cmd, ticks = procs2[pid]
+        if comm in AGENT_PROCESSES or comm in NEVER_COUNT:
+            continue
+        if comm in WORK_PROCESSES:
+            return True, "agent child %s(%d)" % (comm, pid)
+        prev = procs1.get(pid)
+        if prev is None:
+            continue
+        delta = ticks - prev[3]
+        if delta / dt >= 8:
+            return True, "agent child %s(%d) +%d ticks/%.1fs" % (
+                comm, pid, delta, dt)
+
+    # 2. System-wide CPU load
+    if cpu1 is not None:
+        try:
+            cpu2 = _read_cpu_stat()
+            dtot = cpu2[0] - cpu1[0]
+            didle = cpu2[1] - cpu1[1]
+            if dtot > 0:
+                busy_pct = 100.0 * (1.0 - (didle / dtot))
+                if busy_pct >= CPU_AUTO_WAKE:
+                    return True, "cpu %.1f%%" % busy_pct
+        except OSError:
+            pass
+
+    # 3. Network throughput
+    if net1 is not None:
+        try:
+            rx2, tx2 = _read_net_bytes()
+            rate_kb = ((rx2 - net1[0]) + (tx2 - net1[1])) / 1024.0 / dt
+            if rate_kb >= NET_KBPS_THRESH:
+                return True, "network %.0f KiB/s" % rate_kb
+        except OSError:
+            pass
+
+    return False, "idle"
+
+
+def _write_state(busy, reason, held, last_activity_age=None):
     try:
         import json
         with open(STATE_FILE, "w", encoding="utf-8") as fh:
@@ -283,6 +419,7 @@ def _write_state(busy, reason, held):
                 "busy": busy,
                 "reason": reason,
                 "inhibited": held,
+                "last_activity_age_s": None if last_activity_age is None else round(last_activity_age, 1),
             }, fh)
     except OSError:
         pass
@@ -299,46 +436,78 @@ def run_daemon(poll_s, grace_s):
     global running
     running = True
     hold = DbusInhibitor()
-    busy_since = None
-    idle_since = None
-    last_busy = None
+    last_busy_at = 0.0
+    last_busy_reason = ""
+    last_log_at = 0.0
+    last_inhibit_fail_log = 0.0
+    paused_offscreen = False
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
-    log("started (poll=%ds grace=%ds)" % (poll_s, grace_s))
+    log("started (poll=%.1fs grace=%.0fs)" % (poll_s, grace_s))
 
     try:
         while running:
+            cycle_start = time.monotonic()
+            if screen_is_off():
+                if not paused_offscreen:
+                    paused_offscreen = True
+                    log("screen off; pausing idle guard")
+                if hold.cookie is not None:
+                    hold.uninhibit()
+                last_busy_at = 0.0
+                last_busy_reason = ""
+                _write_state(False, "screen-off", False, None)
+                step_end = time.monotonic() + 2.0
+                while running and time.monotonic() < step_end:
+                    time.sleep(min(0.2, max(0.02, step_end - time.monotonic())))
+                continue
+            if paused_offscreen:
+                paused_offscreen = False
+                log("screen on; resuming idle guard")
+
             busy, reason = detect_workload()
             now = time.monotonic()
+
+            # Recover if the idle service restarted while we held a cookie.
+            if hold.cookie is not None and not hold.owner_alive():
+                hold.invalidate()
+
             if busy:
-                idle_since = None
-                if busy_since is None:
-                    busy_since = now
-                if hold.cookie is None:
-                    hold.inhibit("o3-idle-guard", reason)
-                    last_busy = reason
-                elif reason != last_busy:
-                    # Update reason only when cookie already held; keep existing cookie
-                    last_busy = reason
-                _write_state(True, reason, hold.cookie is not None)
-                if last_busy:
-                    log("busy: %s (inhibited=%s)" % (reason, hold.cookie is not None))
+                last_busy_at = now
+                last_busy_reason = reason
+
+            age = (now - last_busy_at) if last_busy_at > 0 else None
+            need_inhibit = busy or (last_busy_at > 0 and age is not None and age < grace_s)
+
+            if need_inhibit and hold.cookie is None:
+                why = reason if busy else "recent activity (%s)" % last_busy_reason
+                if hold.inhibit("o3-idle-guard", why):
+                    last_log_at = 0.0
+                elif now - last_inhibit_fail_log >= 15.0:
+                    last_inhibit_fail_log = now
+            elif not need_inhibit and hold.cookie is not None:
+                held_for = age if age is not None else 0.0
+                hold.uninhibit()
+                _write_state(False, reason, False, age)
+                log("idle for %.0fs (grace=%ds): released inhibit" % (held_for, grace_s))
+                last_busy_at = 0.0
+                last_busy_reason = ""
             else:
-                busy_since = None
-                if idle_since is None:
-                    idle_since = now
-                if hold.cookie is not None and (now - idle_since) >= grace_s:
-                    hold.uninhibit()
-                    _write_state(False, reason, False)
-                    log("idle for %ds: released inhibit" % int(now - idle_since))
-                else:
-                    _write_state(False, reason, hold.cookie is not None)
-            # Interruptible sleep
-            step = 0.5
-            deadline = now + poll_s
+                _write_state(busy, reason, hold.cookie is not None, age)
+
+            if busy:
+                # Log activity changes immediately, same state at most every 6s.
+                if reason.split("(")[0].split(" +")[0] != last_busy_reason.split("(")[0].split(" +")[0] or (now - last_log_at) >= 6.0:
+                    log("busy: %s (inhibited=%s)" % (reason, hold.cookie is not None))
+                    last_log_at = now
+
+            # Interruptible wait to keep a steady poll cadence.
+            elapsed = time.monotonic() - cycle_start
+            wait_s = max(0.05, poll_s - elapsed)
+            deadline = time.monotonic() + wait_s
             while running and time.monotonic() < deadline:
-                time.sleep(min(step, max(0.05, deadline - time.monotonic())))
+                time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
     finally:
         hold.uninhibit()
         _write_state(False, "stopped", False)
@@ -359,8 +528,8 @@ def main():
     ap.add_argument("--status", action="store_true", help="Print current guard status and exit")
     ap.add_argument("--hold", type=float, default=0, help="Write a manual hold for N seconds (default 300)")
     ap.add_argument("--release", action="store_true", help="Remove manual hold file")
-    ap.add_argument("--poll", type=int, default=5, help="Polling interval in seconds")
-    ap.add_argument("--grace", type=int, default=15, help="Grace period before releasing inhibit")
+    ap.add_argument("--poll", type=float, default=2.5, help="Polling interval in seconds")
+    ap.add_argument("--grace", type=int, default=45, help="Rolling grace period before releasing inhibit")
     args = ap.parse_args()
 
     if args.hold > 0:

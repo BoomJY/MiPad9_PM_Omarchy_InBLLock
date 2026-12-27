@@ -395,6 +395,13 @@ static void stream_camera_to_client(int cli, AIBinder *prov, AIBinder *alloc,
     nv12 = malloc(frame_bytes);
     if (!nv12) goto cleanup_bufs;
 
+    /* max_frames <= -10 requests a persistent low-priority stream paced at
+     * (-max_frames) milliseconds per frame so the camera/ISP does not burn
+     * power at full frame rate for occasional gaze sampling. */
+    int paced_ms = (max_frames <= -10) ? -max_frames : 0;
+    if (paced_ms > 5000) paced_ms = 5000;
+    bool low_prio = (max_frames < 0);
+
     /* Send 16-byte stream header: "O3CM" + w + h + "NV12" */
     uint8_t hdr[16];
     memcpy(hdr + 0, "O3CM", 4);
@@ -406,20 +413,57 @@ static void stream_camera_to_client(int cli, AIBinder *prov, AIBinder *alloc,
 
     reset_slots();
 
-    fprintf(stderr, "[cam] streaming %s %dx%d NV12 (bufs=%d stride=%d pipelined=3)\n", dev_name, req_w, req_h, nbufs, bufs[0].stride);
+    fprintf(stderr, "[cam] streaming %s %dx%d NV12 (bufs=%d stride=%d pipelined=%d paced_ms=%d)\n",
+            dev_name, req_w, req_h, nbufs, bufs[0].stride, paced_ms > 0 ? 1 : 3, paced_ms);
     int frames_sent = 0;
-    const int depth = (nbufs >= 4) ? 3 : 1;
+    const int depth = (paced_ms > 0) ? 1 : ((nbufs >= 4) ? 3 : 1);
     int next_submit = 0, next_wait = 0;
     int err_out = 0;
     while (g_running && !err_out) {
         if (max_frames > 0 && frames_sent >= max_frames) break;
-        if (max_frames < 0 && srv_fd >= 0) {
+        if (low_prio && srv_fd >= 0) {
             /* Low-priority persistent stream (e.g. gaze): yield immediately when another client arrives */
             struct pollfd pfd = { .fd = srv_fd, .events = POLLIN, .revents = 0 };
             if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
                 fprintf(stderr, "[cam] low-priority stream yielding to waiting client\n");
                 break;
             }
+        }
+        if (paced_ms > 0 && frames_sent > 0) {
+            /* Sleep between paced frames, waking early if a real client arrives
+             * or the low-priority client goes away. */
+            struct timespec tstart;
+            clock_gettime(CLOCK_MONOTONIC, &tstart);
+            while (g_running) {
+                struct timespec tnow;
+                clock_gettime(CLOCK_MONOTONIC, &tnow);
+                long elapsed = (tnow.tv_sec - tstart.tv_sec) * 1000L
+                             + (tnow.tv_nsec - tstart.tv_nsec) / 1000000L;
+                long remain = paced_ms - elapsed;
+                if (remain <= 0) break;
+                struct pollfd pfds[2];
+                int nfds = 0;
+                if (srv_fd >= 0) { pfds[nfds].fd = srv_fd; pfds[nfds].events = POLLIN; pfds[nfds].revents = 0; nfds++; }
+                int cli_idx = nfds;
+                pfds[nfds].fd = cli; pfds[nfds].events = POLLIN | POLLHUP | POLLERR; pfds[nfds].revents = 0; nfds++;
+                int pr = poll(pfds, (nfds_t)nfds, (int)remain);
+                if (pr < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (pr == 0) break;
+                if (srv_fd >= 0 && (pfds[0].revents & POLLIN)) {
+                    fprintf(stderr, "[cam] low-priority stream yielding to waiting client\n");
+                    err_out = 1;
+                    break;
+                }
+                if (pfds[cli_idx].revents & (POLLIN | POLLHUP | POLLERR)) {
+                    err_out = 2;
+                    break;
+                }
+                break;
+            }
+            if (err_out) break;
         }
         while (next_submit - next_wait < depth && g_running) {
             int f = next_submit;
