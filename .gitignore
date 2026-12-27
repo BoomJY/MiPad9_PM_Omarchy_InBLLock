@@ -1,0 +1,34 @@
+# Large binaries / models / disk images
+*.gguf
+*.bin
+*.img
+*.apk
+*.idsig
+*.tar.gz
+*.zip
+
+# Proprietary vendor blobs & compiled binaries
+*.so
+*.elf
+*.o
+*.a
+build/
+
+# Signing keys & local secrets
+*.jks
+*.keystore
+*.key
+*.pem
+wpa_supplicant*.conf
+*secret*
+*token*
+
+# Local screenshots / logs / temp
+*.png
+*.jpg
+*.jpeg
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

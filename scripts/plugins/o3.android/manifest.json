@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.android",
+  "name": "Switch to Android",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "One-click switch from Omarchy back to Android (runs o3-exit).",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Android",
+    "description": "One-click return to Android",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

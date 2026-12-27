@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.camera",
+  "name": "O3 Camera",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Shows XRING O3 1080p PipeWire camera status. Left-click shows status; right-click restarts bridge.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "O3 Camera",
+    "description": "1080p PipeWire camera indicator",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,15 @@
+#!/bin/bash
+# o3-hypr-launch - start Hyprland for the DRM session, under gdb when /run/o3-logs/.hypr-gdb
+# exists. Hyprland's log buffer is lost when it abort()s, so the only reliable way to see which
+# RASSERT/terminate fired is a backtrace at the signal. Without the flag file this is a plain exec.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+# The touchpad of the floating keyboard needs libinput to ignore its pressure axis (see
+# /usr/local/lib/o3-nopressure.c). The session's children inherit the variable; the library only
+# touches one ioctl on that one device.
+export LD_PRELOAD=/usr/local/lib/o3-nopressure.so${LD_PRELOAD:+:$LD_PRELOAD}
+if [ -e /run/o3-logs/.hypr-gdb ]; then
+  echo "[o3-hypr-launch] running under gdb (remove /run/o3-logs/.hypr-gdb to disable)"
+  exec gdb -q -batch -ex 'set pagination off' -ex 'set print thread-events off' -ex 'handle SIGPIPE nostop noprint pass' \
+       -ex run -ex 'echo \n===== SIGNAL CAUGHT =====\n' -ex 'bt 45' -ex 'info registers pc' --args /usr/bin/Hyprland "$@"
+fi
+exec /usr/bin/start-hyprland -- "$@"

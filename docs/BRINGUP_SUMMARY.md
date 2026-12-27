@@ -1,0 +1,103 @@
+# XRING O3 Bring-up & Benchmark Summary (Sections 11.27–11.31)
+
+### 11.27 Qwen4-35B-A3B 迁移至 DE 分区 + 13 组调优压测 + 全入口默认切换（2026-12-27）
+- **迁移**：Android 解锁解除 FBE 后，将 `/data/media/0/Omarchy/models/qwen4` 原子 `mv` 至 DE 路径 `/data/local/tmp/o3_llm/models/qwen4/`（`9.0G + 11G` `UD-IQ1_S` + `IQ4_NL` PLE 查表，以后重启无需先解锁 Android），`/data` 仍剩 `371G`。
+- **`llama-bench` 安全调优矩阵（`-p 256 -n 64`，零 OOM）**：
+  - **冠军**：`GGML_VK_DISABLE_COOPMAT=1 GGML_VK_FORCE_MMVQ=0 -ngl 99 -fa 1 -lzm on -lm dio -t 4` → `pp256 = 27.98 t/s`, **`tg64 = 12.61 t/s`**（`dio` 绕过页缓存防 OOM，冷加载由 `27.8 s` 降至 **`13 s`**）。
+  - 对比项：mmap + `MMVQ=0`（`24.81 / 12.63`）；旧基线 mmap + `MMVQ=1`（`27.83 / 12.31`）；`dio + MMVQ=1`（`26.22 / 12.09`）；`dio + DISABLE_STREAM_K=1`（`27.26 / 11.85`）；`COOPMAT=ON`（`10.78 / 11.74`，prefill 慢 2.6×）；`dio + DISABLE_ASYNC=1`（`27.75 / 11.54`）；`b1024/ub1024 -t 2`（`25.41 / 11.44`）；`dio + b512/ub128`（`18.45 / 11.47`）；`KV q8_0`（`24.40 / 11.21`）；`-fa 0`（`24.86 / 11.07`）；`dio + DISABLE_COOPMAT2=1 -t 6`（`26.53 / 10.39`）；混合 `-ncmoe 20`（`26.88 / 1.40`，跨后端同步严重拖慢）。
+- **持久化与安全防爆**：
+  - `start_llama_server.sh` 切换至冠军 `vulkan + dio` 参数并加入 `MemAvailable >= 9.0 GiB` 拒绝启动保护；`o3-native` 默认 `ai_start qwen4 vulkan 4` 并为 `mic_start` 增加 3 次重试；更新 `o3-local-ai.sh`、`opencode.json`、`defaults/local-model` 及 `/usr/local/bin/omarchy-models`（仅保留 `o3-qwen4-35b-a3b`）。
+  - 实测在线 HTTP：冷首条 `pp=27@3.67 t/s, tg=96@8.63 t/s`；热第二条 `pp=22@12.60 t/s, tg=64@10.76 t/s`；`llama-server RSS = 9.28 GiB`，`MemAvailable = 1.80 GiB`，`SwapFree = 15.97 / 16.0 GiB`（几乎零 swap）。
+  - 全子系统在线：`desktop (4566)`、`audio (4849)`、`mic (23705)`、`cam (6187)`、`bt (5092/5248)`、`fp (5113)`、`ai (23774)`、`mihomo (9098)`。
+- **关于 "200 TOPS" 未跑满的客观原因**：① `llama.cpp` 仅走 CPU（SME2）或 Mali Vulkan，**无 XRING O3 私有 NPU 后端**（也未使用 `VK_ARM_tensors`/`data_graph`）；② 厂商 NPU 编译器面向静态图，不支持 `Qwen4` 动态 MoE 路由 + `IQ1_S` + `engram` 查表；③ 单并发 decode（`batch=1`）瓶颈在**内存带宽**而非峰值算力（200 TOPS 主要针对 INT4/INT8 NPU prefill 或批量任务）。后续潜在提速点在于 `llama.cpp` 启用 `blk.40.nextn.*`（MTP 投机解码）。
+### 11.28 XRING O3 4-CU NPU 实机打通（`libxnumd.so` + `libxnnl.so`）+ MTP 实测 + 推理框架与模型选型评估（2026-12-27）
+- **重大突破：用户态直接拉起真实 XRING O3 NPU 硬件并完成算子数值核验与算力实测**
+  - 硬件链路：`/dev/hpc-cdev`、`/dev/hpc-heap`、`/dev/hpc-mdr`、`/dev/hpc-rpmsg`、`/dev/dma_heap/{system,linux,cma,xring_cpa}`、`/dev/npu_freq_qos_{min,max}`、`/sys/devices/platform/npu_freq/devfreq/npu_freq/`（`440 / 620 / 850 / 1094 / 1280 / 1530 MHz`，`governor=npu_freq_qos`）。
+  - 实机属性（`midaDeviceGetRuntimeVersion` / `midaDeviceGetProperties`）：`NPU KMD Version: 0.9.3`、`FW Version: 0.9.6 (0x000906)`、runtime `1805 (0x70d)`、**`4` CU、`8 MiB` L2B 片上 SRAM、`16` 队列**。
+  - `/vendor/lib64/libxnnl.so`（`8.3M`）通过 `dlopen("libxnumd.so")`（`1.0M`，仅依赖 libc/liblog/libc++）调用 `mida*`（类 CUDA 驱动 API），并内置 **65 个 `e_machine=0x120` `.mida` NPU ELF 算子**（含 `matmul`、`gemmMN`、`gemm_splitK`、`bmmMN`、`matmul_rope_quant`、`decodeRQM`、`flashattn_oadd`、`flashattn_ofinal`、`online_softmax`、`qk_rmsnorm`、`rmsnormalization_quant`、`rope_transpose_quant_mimo` 等），通过 `midaMemoryAlloc(..., f1=7, f2=0)` 获得 **CPU+MCU+NPU 零拷贝共享内存**。
+  - **已实机验证结果（`performance` 调频锁定 `1.53 GHz`，`trans_stat` 证实跃迁，测试后已恢复 `npu_freq_qos`）**：
+    - `xnnlSoftmaxCreateGraph`（FP32 `[1,1,1,256]`）：`rc=0`，**`sum=1.000000`，`MAX_ABS_ERR=5.59e-09`**，`PASS_VERIFIED_ON_O3_NPU!!`（`d6d18000.hpc_mbox` 中断 `100 → 315`）。
+    - Softmax 大张量带宽扫描（FP32, `1.53 GHz`）：`1024×1024`（8 MB RW）`0.751 ms / 11.2 GB/s`；`4096×1024`（32 MB RW）`2.093 ms / 16.0 GB/s`；`8192×1024`（64 MB RW）`3.859 ms / 17.4 GB/s`。
+    - **`xnnlMatmulCreateGraph`（`INT8 -> FP32`，未做 `xnnlMatmulDataReorder` 重排、未用 L2B、`matmul.elf` 基础算子）**：
+      - 数值校验 `128×128×128`：**`ref=[6, -9]` vs `got_f32=[6.000, -9.000]`（零误差）**，`65536/65536` 字节写回。
+      - `256×2048×2048`（x1）：`0.829 ms | 2.59 INT8 TOPS | 8.2 GB/s`
+      - `512×2048×2048`（x1）：`0.928 ms | 4.63 INT8 TOPS | 10.2 GB/s`
+      - `1024×2048×2048`（x1 / x8）：`1.053 ms | 8.16 TOPS` / **`0.691 ms | 12.44 INT8 TOPS | 21.3 GB/s`**
+      - `2048×2048×2048`（x8）：**`1.072 ms | 16.03 INT8 TOPS | 23.5 GB/s`**
+      - `4096×4096×4096`（x1）：`12.815 ms | 10.72 INT8 TOPS | 7.9 GB/s`
+      - **`M=1×4096×4096` GEMV（x16）**：**`0.267 ms | 62.9 GB/s`**（已高于 CPU SME2 `~53 GB/s` 与 Mali Vulkan `~37 GB/s`！）；`M=1×4096×14336`（x8）：`1.716 ms | 34.3 GB/s`。
+  - **边界澄清**：
+    - `/vendor/lib64/libxnn_llm.so`（`5.7M`）导出 `XnnLLMEngine_*`，但仅支持加载厂商离线预编译静态图（`NewUmdModule` / `O1Executor`），设备端与公开渠道均无离线编译器；`libOpenCL.so` 指向 `libGLES_mali.so`（Mali GPU OpenCL，非 NPU）。
+    - `libxnnl.so` + `libxnumd.so` **无需离线编译器即可动态建图执行**。后续真正能把 NPU 拉进 LLM 并冲向更高 TOPS 的工程方向：基于 `libxnnl.so` 编写 `ggml-xnnl` 后端，接入 `xnnlMatmulDataReorder` + `xnnlAddGemmSplitMNKernelNode`（`gemmMN.elf` 281 KB）+ `xnnlAddMatmulRopeQuantKernelNode` + `INT4/W4A16/INT8` 量化及 L2B scratchpad。
+  - **代码与产出**：`npu_engine\`（`o3_npu_probe*.c`、`o3_npu_sm*.c`、`o3_npu_i8.c`、`o3_npu_peak.c`、`o3_npu_llm_shapes.c`、提取的 7 个 `.elf` 与 `.so` 副本）。
+- **`Qwen4-35B-A3B` 内置 MTP 投机解码 5 组实测（Mali-G2-Ultra-NX MC16 Vulkan, `-lzm on -lm dio -c 4096 -t 4`）**：
+  - `base`（无 MTP）：`RSS=9.72 GB`, `MemAvail=2.33 GB`, **`code: pp=28@15.11, tg=128@10.82 t/s (13.62s)`**, **`zh: pp=30@17.05, tg=128@10.82 t/s (13.68s)`**
+  - `mtp1`：`RSS=10.37 GB`, `code 9.32 t/s (56/71)`, `zh 10.50 t/s (55/71)`
+  - `mtp2`：`RSS=10.37 GB`, `code 10.14 t/s (78/96 = 81%)`, `zh 10.41 t/s (71/110 = 65%)`
+  - `mtp3`：`RSS=10.36 GB`, `code 10.19 t/s (84/127)`, `zh 9.88 t/s (79/144)`
+  - `mtp4`：`RSS=10.36 GB`, `code 10.38 t/s (90/144)`, `zh 6.90 t/s (78/190)`
+  - 结论：虽然 MTP 接受率达 `63%–81%`，但受 Mali 统一内存带宽与多 token 验证开销制约，无 MTP `base` 仍更快且节省 `~630 MB` 内存，保持 `start_llama_server.sh` 默认不开启 MTP。
+- **推理框架与模型体积客观结论**：
+  - `15 GiB` 统一内存下，`Qwen4-35B-A3B` `Q4_K_M/UD-Q4_K_XL`（骨干 `~21–25 GB`）与 `Q8_0`（`~41 GB`）无法全驻留；`Qwen3.8-Flash-Next`（`177B` 总参 / `6B` 激活，1-bit `66–74.5 GB`、`Q4_K_M ~111 GB`）亦远超 `15 GiB`。
+  - 现有开源推理框架（`llama.cpp`、`MNN`、`ExecuTorch`、`MLC-LLM`、`LiteRT-LM`、`Strata`）均无 XRING O3 私有 NPU 后端；在 CPU/Mali 路径上，`llama.cpp`（KleidiAI `v1.32.0` SME2 + Vulkan `DISABLE_COOPMAT=1`）对 `Qwen4-35B-A3B` 与 ARMv9.2 SME2 适配最成熟（`Strata v0.2.42` 无 Vulkan/Android 后端）。若追求 `Q4/Q8` 高精度与更流畅交互，建议选用 `8B–14B`（`~5–8.5 GB`）级别模型（如 `Qwen3`/`Qwen3.5` `Q4`）。
+
+### 11.29 独立非 `llama.cpp` NPU 推理引擎 `o3_npu_llm_fast` 实机跑通 + `gemmMN.elf` / L2B 深度实测（2026-12-27）
+- **`gemmMN.elf`（62 个融合算子）与 L2B SRAM DMA 解锁与瓶颈定位（`1.53 GHz`）**：
+  - 完整解析 `xnnlTensorBox`（`0xb0` B，`layout=2 NHWC`）及 `xnnlGetGemmSplitMNKernelReorderSize` / `xnnlGemmSplitMNKernelReorder` / `xnnlAddGemmSplitMNKernelNode`（参数序 `(sg, xh, ...)`，`queueId=0`）。
+  - **16× 批量 L2B 驻留峰值算力**（纯片上计算，权重与输出驻留 `8 MiB` L2B SRAM）：
+    - `I8 × I4(g=128) -> F16`（`1024×4096×4096`）：`0.385 ms/op` → **`89.26 TOPS`**（`M=512`: `79.47 TOPS`, `M=128`: `56.03 TOPS`, `2048³`: `83.13 TOPS`）。
+    - `I8 × I8 -> F16`（`1024×4096×4096`）：`0.728 ms/op` → **`47.19 TOPS`**（`M=512`: `45.92 TOPS`, `M=128`: `37.50 TOPS`, `2048³`: `46.29 TOPS`）。
+  - **L2B DMA (`midaSubgraphAddL2bReadNode`/`WriteNode`)**：确认 `l2bVa=0x0` 保留损坏，从 **`l2bVa=0x100000`** 起实现 `1048576/1048576 (100.0%)` 位级精确（`cu=1/4`）；但 DDR→L2B 读取带宽仅 **`6.60 GB/s`** 峰值（`512 KB × 64`），大块反而跌至 `2.63 GB/s`（`4 MB`）/ `1.83 GB/s`（`6 MB`），锁定 `ddr_devfreq=9600 MT/s` + `l3_devfreq=2141 MHz` 仍不变。
+  - **待解决项**：`gemmMN.elf` 的 `sdp`/`gw` 重排打包与数值精确性尚未对齐（`I8×I8`、`I8×I4`、`F16×F16` 输出均存在缩放/布局误差），因此端到端引擎暂选用已验证零误差且走硬件直接 TMA 的 `matmul.elf`。
+  - **冷 DRAM `matmul.elf`（直接 TMA）实测**：`16 × 4096×4096`（`268 MB` 冷 DRAM）`M=1 I8→F32` 达 **`55.6–60.2 GB/s`**（`0.279–0.302 ms/mm`，较 L2B Read DMA 快 **9–23×**，高于 CPU SME2 `~53 GB/s` 与 Mali Vulkan `~37 GB/s`）。
+  - **关键分块优化（`o3_q15_tricks.c`，位级精确）**：
+    - `Down 8960×1536` K-split `split=7 (K=1280)`：`M=1` `1.315 → 0.534 ms`（**2.46×**），`M=128` `5.224 → 0.996 ms`（**5.25×**）。
+    - `LMHead 1536×151936` N-split `nsplit=16 (N=9496)`：`5.171 ms`（`45.1 GB/s`；`nsplit=4` 超限失败）。
+- **关键驱动内存发现**：
+  - `midaMemoryAlloc(..., flags=7)` 含 `bit1 (MCU IOVA)`，受限于约 **`960 MiB`** 地址池（`gen pool alloc iova failed`）；改用 **`flags=5`**（CPU 映射 + NPU 设备 VA，跳过 MCU IOVA）后容量突破 `1.79 GiB+`，支持整模 `1.782 GB` 零拷贝常驻。
+- **独立引擎 `o3_npu_llm_fast`（零 `llama.cpp`、零 `ggml`）实机验证（`Qwen2.5-Coder-1.5B-Instruct` W8A8 INT8，`1.782 GB`）**：
+  - 模型转换：`convert_qwen15_o3npu.py` 由 `qwen2.5-coder-1.5b-instruct-q4_0.gguf` 转出 `O3NP v1`（`4096 B` 对齐，per-channel INT8 + FP32 scale），加载仅需 **`0.51 s`**。
+  - **数值自检（BIT-EXACT）**：`L0 Q max_abs_err=0.000000`、`L0 Down(split=7) max_abs_err=0.000000`（对比 CPU int32 参考实现）。
+  - **性能与调优发现**：
+    - 全部 `d6d18000.hpc_mbox` 中断固定落在 **`cpu1`**；主线程绑定 `cpu1` + 同簇 4 线程（`cpu0,2,3`）线程池 + 独立 `M=1` 微型 Decode DMA 缓冲（避免每 token 刷新 `412 MB` `PM=128` 缓冲）后，CPU 耗时由 `37.15 ms` 降至 **`5.54–6.30 ms/tok`**（**6.7×**）。
+    - **固件/编译现象记录**：实测中 `-O3` 与无 `pace_us(0)` 分支的 `-O2` 构建曾稳定触发每 launch `+4.3–7.5 ms` 延迟悬崖（`1.1–3.1 tok/s`），`-O2` + `cpu1` + `pace_us(0)` 全部 6 组扫描及 4 组终测均稳定规避（`0.33–0.37 ms/launch`）。
+  - **终测成绩（`bench_gold.sh`，默认 `xres` CPU 调频 + `npu_freq=performance 1.53 GHz`）**：
+    - 中文 NPU 介绍（`54` tok，连贯自然并正常输出 `<|im_end|>`）：**`66.94 ms/tok -> 14.94 tok/s`**（`qkv=10.18, o=9.14, gu=22.68, d=14.16, lm=5.09, cpu=5.54 ms`，`NPU_IRQs +12,340`；纯 NPU `61.25 ms -> 16.33 tok/s`）。
+    - 英文 Python Fibonacci（`96` tok，语法正确含 docstring）：**`69.10 ms/tok -> 14.47 tok/s`**（`qkv=10.41, o=9.41, gu=23.22, d=14.43, lm=5.19, cpu=6.30 ms`，`NPU_IRQs +22,166`）。
+    - **`PP64`（`PM=64, 4T`）**：`144.90 ms` → **`441.67 tok/s`**（纯 NPU `86.8 ms -> 737.3 tok/s`，`cpu=57.8 ms`；`TG 14.44 tok/s`）。
+    - **`PP128`（`PM=128, 4T`）**：`262.35 ms` → **`487.90 tok/s`**（纯 NPU `134.0 ms -> 955.2 tok/s`，`cpu=128.0 ms`；`TG 14.06 tok/s`）。
+  - **与 `llama.cpp` 同模型横向对比（`Qwen2.5-Coder-1.5B`）**：
+    - `o3_npu_llm_fast`（W8A8 INT8，4-CU NPU）：`PP128 = 487.90 t/s`（纯 NPU `955.2 t/s`）、`PP64 = 441.67 t/s`、`TG = 14.47–14.94 t/s`。
+    - `llama.cpp` `Mali Vulkan`（Q4_0）：`PP = 420.19 t/s`、`TG = 46.94 t/s`。
+    - `llama.cpp` `CPU SME2`（Q4_0）：`PP = 217.66 t/s`、`TG = 55.19–61.43 t/s`。
+    - 客观结论：独立 NPU 引擎在 **Prefill** 上已超越 `Mali Vulkan`（**1.16×**）与 `CPU SME2`（**2.24×**）；但 **Decode** 端受限于 W8 权重体积是 Q4 的 ~2× 以及 `113` 次/token 同步 RPC 发射开销（`~0.33 ms/次`），仍低于 `CPU SME2` 与 `Mali Vulkan`。后续若解开 `gemmMN.elf` `I8×I4` 打包（或 `gemm_splitK.elf` `CompressTransBGw`）、或采用 **NPU Prefill + CPU SME2 Decode / 投机解码混合架构**，可同时兼顾首字与解码速度。
+  - **清理与恢复**：临时探针/脚本已清理（保留 `/data/local/tmp/o3_npu_llm_fast` 与 `qwen25_15b_o3npu.bin` 供复测）；已恢复 `npu_freq=npu_freq_qos`、`ddr_devfreq=powersave`、`l3_devfreq=powersave`、`cpu0/4/8=xres`。
+  - **关键源码**：`out/o3_direct_drm_adapt/10_npu/{convert_qwen15_o3npu.py, o3_npu_llm_fast.c, run_o3npu_chat.py, o3_iova_probe.c}`。
+
+### 11.30 `Qwen3.5-9B-Q4_K_M` 实机部署与 `CPU SME2` / `Mali Vulkan` / 混跑全面实测（2026-12-27）
+- **部署与校验**：`unsloth/Qwen3.5-9B-GGUF` → `Qwen3.5-9B-Q4_K_M.gguf`（`5,680,522,464` B / `5.28 GiB`，`8.95 B` 参数）；已部署至 `/data/local/tmp/o3_llm/models/qwen35-9b/`（修复 [deploy_models.py](../llm_deploy/deploy_models.py) 中 `mkdir -p` 归属 `shell:shell`），多模型启动器 [start_llama_server.sh](../llm_deploy/start_llama_server.sh) 已上线（保留原 `qwen4/` 未删，`/data` 仍余 `363 GB`+）。
+- **`llama-bench` 横向实测（`p=256, n=64, -lzm on -lm dio`）**：
+  - **`CPU SME2` (`taskset 3f0 -t 6`, 仅中+超大核 `cpu4..9`)**：**`pp256 = 73.80 ± 0.10 t/s`、`tg64 = 10.00 ± 0.01 t/s`**（冠军配置）。
+  - `CPU SME2` (`taskset 3f0 -t 4`)：`pp256 = 56.97`、`tg64 = 8.75`。
+  - `CPU SME2` (`taskset 3fc -t 8`，拉入小核)：`pp256 = 28.88`、`tg64 = 10.06`；(`3ff -t 10`)：`pp256 = 28.00`、`tg64 = 5.48`。
+  - `Mali Vulkan` (`COOPMAT=0, FORCE_MMVQ=0, -ngl 99 -fa 1 -t 4`)：`pp256 = 63.03 ± 1.05`、`tg64 = 9.70 ± 0.01`。
+  - `Mali Vulkan` (`COOPMAT=0, FORCE_MMVQ=1, -ngl 99 -fa 1 -t 4`)：`pp256 = 57.35 ± 0.41`、`tg64 = 9.73 ± 0.00`。
+  - `Mali Vulkan` (`COOPMAT=ON, -ngl 99 -fa 1 -t 4`)：`pp256 = 10.28 ± 0.03`、`tg64 = 9.57 ± 0.07`（必须禁用 COOPMAT）。
+  - **`CPU + Vulkan` 混跑**：`-ngl 8` → `35.79 / 1.08 t/s`；`-ngl 16` → `38.23 / 1.73 t/s`（跨后端 UMA 同步严重拖慢 Decode）。
+- **在线服务与实测**：
+  - 已启动 `start_llama_server.sh qwen35-9b-q4 cpu 8080 127.0.0.1 6 8192`（`PID=18952`，13s 就绪，`RSS = 8.03 GiB`，`MemAvailable = 3.63 GiB`，较 `Qwen4` 多留出 `+1.37 GiB`）。
+  - HTTP `/v1/chat/completions`：`Qwen3.5-9B` 默认开启思考模式（`reasoning_content`）；传入 `"chat_template_kwargs": {"enable_thinking": false}` 可直接输出最终结果：中文 `pp=24@34.43 t/s, tg=52@8.35 t/s`；Python 回文函数 `pp=26@25.69 t/s, tg=26@7.96 t/s`（4.20s）。
+
+### 11.31 `Qwen3.5-4B-Q4_K_M` 日用常驻切换 + 双系统一键切换 + `start-hyprland` 修复（2026-12-27）
+- **`Qwen3.5-4B-Q4_K_M`（`2,740,937,888` B / `2.54 GiB`，`4.21 B`）实测**：
+  - **`CPU SME2` (`taskset 3f0 -t 6`)**：**`pp256 = 114.67 ± 1.88 t/s`、`tg64 = 17.63 ± 0.01 t/s`**（冠军配置）。
+  - `Mali Vulkan` (`COOPMAT=0, MMVQ=0, -t 4`)：`pp256 = 93.43 ± 0.06`、`tg64 = 15.49 ± 0.02`。
+  - `Mali Vulkan` (`COOPMAT=0, MMVQ=1, -t 4`)：`pp256 = 97.11 ± 0.56`、`tg64 = 15.82 ± 0.06`。
+  - 在线服务：`start_llama_server.sh qwen35-4b-q4 cpu 8080 127.0.0.1 6 8192`（`PID=7568`，8s 就绪，`RSS = 4.73 GiB`，`MemAvailable = 5.50–6.17 GiB`）。
+  - HTTP `enable_thinking=false` 实测：中文 SME2 介绍 **`pp=23@71.54 t/s, tg=76@17.75 t/s`**（4.56s）；Python 回文函数 **`tg=100@17.70 t/s`**（6.59s）。
+- **双系统一键切换（双向实机就绪）**：
+  - **Omarchy → Android**：新增顶栏 QML 插件 `o3.android`（`~/.config/omarchy/plugins/o3.android/`，已写入 `shell.json` 紧邻 `omarchy.power`）+ 启动器入口 `~/.local/share/applications/o3-switch-android.desktop`（`切回 Android`），点击调用 `/usr/local/bin/o3-exit`。
+  - **Android → Omarchy**：构建并签名轻量化启动 APK [OmarchySwitch.apk](../android_switcher/OmarchySwitch.apk)（`com.o3lab.switcher`，`12.7 KB`，无 WebView/VNC 冗余），已在 Android 侧 `pm install -r` 安装成功；点击桌面 `Omarchy` 图标执行 `su -c '/data/local/omarchy/o3-native start && /data/local/omarchy/o3-native desktop start'`。
+- **`start-hyprland` 警告修复**：
+  - `/data/local/omarchy/rootfs/usr/local/bin/o3-hypr-launch` 由 `exec /usr/bin/Hyprland "$@"` 改为 `exec /usr/bin/start-hyprland -- "$@"`（备份 `.bak`）。
+  - `/data/local/omarchy/o3-native` 的 `desktop_stop()` 同步增加 `pkill -9 -x start-hyprland`（备份 `.bak-pre-sh`），防崩溃重启循环；重启验证 `start-hyprland --` (`PID=7859`) → `Hyprland --watchdog-fd 4` (`PID=7870`) 正常运行，`quickshell`/`audio`/`mic`/`cam`/`bt`/`fp`/`mihomo`/`llama-server` 全量在线。

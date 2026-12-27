@@ -1,0 +1,617 @@
+#!/system/bin/sh
+# o3-native - manage the on-host Omarchy container.
+#
+# Everything lives under /data/local/omarchy (loop-mounted ext4 image); no partition is
+# ever written. Mounts are made in the global mount namespace, so they survive across
+# separate `su -c` invocations until reboot or `stop`.
+#
+#   o3-native start | stop | status | enter [cmd...] | gpu-start | gpu-stop | gpu-log
+BASE=/data/local/omarchy
+R=$BASE/rootfs
+IMG=$BASE/rootfs.img
+SHORT=/data/local/tmp/o3dst_file      # short path: loop ioctl keeps a 64-byte name
+VENUS_DIR=$BASE/venus
+VENUS_SOCK=$VENUS_DIR/vtest.sock
+VENUS_LOG=$BASE/venus-server.log
+VENUS_PID=$BASE/venus.pid
+AUDIO_BIN=$BASE/audio/o3_aidl_audio_sink
+AUDIO_LOG=$BASE/logs/aidl-sink.log
+AUDIO_PID=$BASE/audio.pid
+
+# /proc/self/mounts: device mountpoint fstype options dump pass
+mounted() { awk -v t="$1" '$2 == t { f = 1 } END { exit !f }' /proc/self/mounts; }
+
+loop_for_img() {
+  for f in /sys/block/loop*/loop/backing_file; do
+    [ "$(cat "$f" 2>/dev/null)" = "$SHORT" ] && { echo "/dev/block/$(echo "${f#/sys/block/}" | cut -d/ -f1)"; return 0; }
+  done
+  return 1
+}
+
+ensure_rootfs() {
+  mounted "$R" && return 0
+  mkdir -p "$R" "$VENUS_DIR"
+  LOOP=$(loop_for_img)
+  if [ -z "$LOOP" ]; then
+    : > "$SHORT"
+    mount -o bind "$IMG" "$SHORT" || { echo "cannot bind $IMG"; return 1; }
+    LOOP=$(losetup -f)
+    losetup "$LOOP" "$SHORT" || { echo "cannot attach $SHORT to $LOOP"; return 1; }
+  fi
+  mount -t ext4 -o noatime "$LOOP" "$R" || { echo "cannot mount $LOOP at $R"; return 1; }
+  return 0
+}
+
+start() {
+  ensure_rootfs || return 1
+  mounted "$R/dev"     || mount -o rbind /dev "$R/dev"
+  mounted "$R/dev/pts" || mount -t devpts devpts "$R/dev/pts"
+  mounted "$R/proc"    || mount -t proc proc "$R/proc"
+  mounted "$R/sys"     || { mount -o bind /sys "$R/sys" && mount -o remount,bind,ro "$R/sys"; }
+  mounted "$R/run"     || mount -t tmpfs tmpfs -o mode=755,size=256m "$R/run"
+  mkdir -p "$R/run/venus" "$R/tmp" "$R/run/user/0" "$R/run/o3-logs" "$R/run/o3-cam" "$BASE/logs" "$BASE/cam"
+  chown 0:1000 "$BASE/cam" 2>/dev/null; chmod 775 "$BASE/cam" 2>/dev/null
+  chmod 700 "$R/run/user/0"
+  mounted "$R/run/o3-logs" || mount -o bind "$BASE/logs" "$R/run/o3-logs"
+  mounted "$R/run/venus" || { chmod 0777 "$VENUS_DIR" && mount -o bind "$VENUS_DIR" "$R/run/venus"; }
+  mounted "$R/run/o3-cam" || mount -o bind "$BASE/cam" "$R/run/o3-cam"
+  mounted "$R/tmp"     || mount -t tmpfs tmpfs -o mode=1777,size=2g "$R/tmp"
+  echo "container ready: $R"
+  status
+}
+
+stop() {
+  gpu-stop >/dev/null 2>&1
+  for m in "$R/run/o3-cam" "$R/run/o3-logs" "$R/run/venus" "$R/run" "$R/tmp" "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev"; do
+    mounted "$m" && umount -l "$m"
+  done
+  mounted "$R" && umount "$R"
+  LOOP=$(loop_for_img)
+  [ -n "$LOOP" ] && losetup -d "$LOOP" 2>/dev/null
+  mounted "$SHORT" && umount "$SHORT"
+  rm -f "$SHORT"
+  echo "container stopped"
+}
+
+status() {
+  echo "--- mounts ---"; grep -E " $R( |/)" /proc/self/mounts | awk '{print $1, "on", $2, $3, $4}'
+  LOOP=$(loop_for_img); echo "--- loop: ${LOOP:-none} -> $IMG ($(du -sh "$IMG" 2>/dev/null | cut -f1) on disk) ---"
+  echo "--- venus server ---"
+  if [ -f "$VENUS_PID" ] && kill -0 "$(cat "$VENUS_PID")" 2>/dev/null; then
+    echo "running, pid $(cat "$VENUS_PID"), socket: $(ls -la "$VENUS_SOCK" 2>/dev/null | awk '{print $1, $NF}')"
+  else
+    echo "not running"
+  fi
+}
+
+enter() {
+  mounted "$R/proc" || start >/dev/null || return 1
+  # Same environment the official overlay exports in 50-xring-venus.conf / mali-run.
+  VENV="XDG_RUNTIME_DIR=/run/user/0 VTEST_SOCKET_NAME=/run/venus/vtest.sock VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink VN_PERF=no_cmd_batching,no_async_present ZINK_DEBUG=norp"
+  if [ ! -d "$R/run/user/0" ]; then mkdir -p "$R/run/user/0"; chmod 700 "$R/run/user/0"; fi
+  if [ $# -eq 0 ]; then
+    exec chroot "$R" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/bin $VENV /bin/sh
+  fi
+  exec chroot "$R" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=en_US.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/bin $VENV /bin/sh -c "$*"
+}
+
+gpu-start() {
+  if [ -f "$VENUS_PID" ] && kill -0 "$(cat "$VENUS_PID")" 2>/dev/null; then echo "already running (pid $(cat "$VENUS_PID"))"; return 0; fi
+  mkdir -p "$VENUS_DIR"; rm -f "$VENUS_SOCK"
+  # Bionic virgl_test_server from the official virglrenderer-android package, run with Android's
+  # own bootstrap linker so it loads the vendor Mali Vulkan ICD (same env as venus-server.sh).
+  umask 000
+  LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/egl:/vendor/lib64/hw:/system/lib64:/system/lib64/bootstrap \
+    nohup /system/bin/bootstrap/linker64 "$R/usr/lib/loa/virgl_test_server" \
+    --venus --no-virgl --no-fork --multi-clients --socket-path "$VENUS_SOCK" > "$VENUS_LOG" 2>&1 &
+  echo $! > "$VENUS_PID"
+  sleep 2
+  if kill -0 "$(cat "$VENUS_PID")" 2>/dev/null; then echo "venus server started (pid $(cat "$VENUS_PID"))"; else echo "venus server exited:"; cat "$VENUS_LOG"; return 1; fi
+}
+
+gpu-stop() {
+  [ -f "$VENUS_PID" ] || { echo "no pidfile"; return 0; }
+  kill "$(cat "$VENUS_PID")" 2>/dev/null && echo "venus server stopped"
+  rm -f "$VENUS_PID" "$VENUS_SOCK"
+}
+
+gpu-log() { tail -n "${1:-40}" "$VENUS_LOG" 2>/dev/null; }
+
+# ---- Direct AIDL V4 8-speaker audio bridge (bypass AudioFlinger) ----
+audio_start() {
+  [ -x "$AUDIO_BIN" ] || { echo "audio: binary missing ($AUDIO_BIN)"; return 1; }
+  if [ -f "$AUDIO_PID" ] && kill -0 "$(cat "$AUDIO_PID")" 2>/dev/null; then
+    echo "audio: already running (pid $(cat "$AUDIO_PID"))"
+    return 0
+  fi
+  mkdir -p "$BASE/logs"
+  killall o3_aidl_audio_sink 2>/dev/null || true
+  sleep 1
+  killall -9 o3_aidl_audio_sink 2>/dev/null || true
+  if [ "$(svc_state audioserver)" = "running" ]; then
+    setprop ctl.stop audioserver
+    sleep 1
+    killall android.hardware.audio.service-aidl 2>/dev/null || true
+    sleep 1
+    setprop ctl.stop audioserver 2>/dev/null || true
+  fi
+  i=0
+  while [ $i -lt 20 ]; do
+    service check android.hardware.audio.core.IModule/default 2>/dev/null | grep -q "found" && break
+    sleep 0.5; i=$((i + 1))
+  done
+  # Ensure audioserver stays stopped so primary output (port 19) is free
+  setprop ctl.stop audioserver 2>/dev/null || true
+  sleep 0.5
+  nohup "$AUDIO_BIN" --ports 19:1 --s32 --frames 480 4714 > "$AUDIO_LOG" 2>&1 </dev/null &
+  echo $! > "$AUDIO_PID"
+  sleep 2
+  if kill -0 "$(cat "$AUDIO_PID")" 2>/dev/null; then
+    echo "audio: started (pid $(cat "$AUDIO_PID")) on 127.0.0.1:4714 -> port 19 (25ms DSP)"
+  else
+    echo "audio: failed to start; see $AUDIO_LOG"
+    tail -n 10 "$AUDIO_LOG"
+    rm -f "$AUDIO_PID"
+    return 1
+  fi
+}
+
+audio_stop() {
+  if [ -f "$AUDIO_PID" ]; then
+    kill "$(cat "$AUDIO_PID")" 2>/dev/null || true
+    sleep 1
+    kill -9 "$(cat "$AUDIO_PID")" 2>/dev/null || true
+    rm -f "$AUDIO_PID"
+  fi
+  pkill -x o3_aidl_audio_sink 2>/dev/null || true
+  setprop ctl.start audioserver 2>/dev/null || true
+  echo "audio: stopped; audioserver restored"
+}
+
+audio_status() {
+  if [ -f "$AUDIO_PID" ] && kill -0 "$(cat "$AUDIO_PID")" 2>/dev/null; then
+    echo "audio: running (pid $(cat "$AUDIO_PID"))"
+  else
+    echo "audio: not running (audioserver=$(svc_state audioserver))"
+  fi
+}
+
+# ---- Omarchy desktop directly on the panel (DRM) ----
+# Android's compositor (surfaceflinger) and its hardware composer own /dev/dri/card0. They are
+# stopped for the duration of the session and started again afterwards, in every exit path.
+SVC_SF=surfaceflinger
+SVC_HWC=vendor.hwcomposer-3
+BACKLIGHT=/sys/class/backlight/panel0-backlight
+DLOG=$BASE/desktop.log
+DLOCK=$BASE/desktop.pid
+
+svc_state() { getprop "init.svc.$1"; }
+
+# The panel comes back from its re-init dark: the brightness written while HWC was still up never
+# reaches the panel, and the driver keeps reporting the cached value (actual_brightness stays stale).
+# Re-asserting backlight power and the level after Hyprland has modeset lights it up (2026-12-27).
+backlight_set() {
+  echo 4 > "$BACKLIGHT/bl_power" 2>/dev/null; sleep 1
+  echo 0 > "$BACKLIGHT/bl_power" 2>/dev/null; sleep 1
+  echo 0 > "$BACKLIGHT/brightness"; sleep 1
+  echo "$1" > "$BACKLIGHT/brightness"
+  echo "backlight: brightness=$(cat "$BACKLIGHT/brightness") actual=$(cat "$BACKLIGHT/actual_brightness" 2>/dev/null)"
+}
+
+desktop_backlight() {
+  # Runs next to the session: once Hyprland's IPC socket exists the panel has been modeset.
+  i=0
+  while [ $i -lt 60 ] && [ -f "$DLOCK" ]; do
+    ls "$R"/run/user/1000/hypr/*/.socket.sock >/dev/null 2>&1 && break
+    sleep 1; i=$((i + 1))
+  done
+  [ -f "$DLOCK" ] || return 0
+  sleep 3
+  backlight_set "$(cat "$BASE/.backlight.session" 2>/dev/null || echo 2400)" >> "$DLOG"
+}
+
+android_graphics_stop() {
+  echo o3native > /sys/power/wake_lock 2>/dev/null
+  ORIG_BL=$(cat "$BACKLIGHT/brightness" 2>/dev/null)
+  echo "${ORIG_BL:-360}" > "$BASE/.backlight.orig"
+  # The Java framework cannot survive a SurfaceFlinger restart: its cached SF binder goes stale,
+  # SystemUI crash-loops and RescueParty reboots the device (seen 2026-12-27 02:59). So the
+  # framework is stopped first and started fresh afterwards, which is what init's own
+  # "onrestart restart zygote" on surfaceflinger.rc amounts to.
+  setprop ctl.stop zygote
+  setprop ctl.stop zygote_secondary 2>/dev/null   # absent on 64-bit-only builds; init then refuses
+  i=0; while [ $i -lt 40 ] && [ "$(svc_state zygote)" != "stopped" ]; do sleep 0.5; i=$((i + 1)); done
+  setprop ctl.stop "$SVC_SF"
+  sleep 1
+  setprop ctl.stop "$SVC_HWC"
+  i=0
+  while [ $i -lt 30 ] && [ "$(svc_state "$SVC_HWC")" != "stopped" ]; do sleep 0.5; i=$((i + 1)); done
+  # Android may have dropped the backlight on its way out; the desktop needs the panel lit.
+  echo 2400 > "$BASE/.backlight.session"
+  [ -n "$ORIG_BL" ] && [ "$ORIG_BL" -ge 1200 ] && echo "$ORIG_BL" > "$BASE/.backlight.session"
+  echo "$(cat "$BASE/.backlight.session")" > "$BACKLIGHT/brightness"
+  echo "android stopped: zygote=$(svc_state zygote) SF=$(svc_state "$SVC_SF") HWC=$(svc_state "$SVC_HWC")"
+}
+
+# ---- WiFi during the desktop session ----
+# Android's framework (and with it the WiFi service) is stopped for the session, so the session
+# runs its own supplicant with the saved network and configures the interface by hand; everything
+# is torn down again before Android's graphics come back.
+#   $R/etc/o3-wifi.conf (root-only): ssid= / psk=  (written once from Android's WiFi store)
+# The MTK supplicant's init service takes no config file (the framework feeds it networks over
+# AIDL), so the binary is run directly with a config in its own directory. It ends up in the ksu
+# SELinux domain, which can drive nl80211 but cannot deliver control-interface replies: commands
+# are sent one-way (a single datagram) and state is read from the netdev / dhcpcd instead.
+WIFI_CONF=$R/etc/o3-wifi.conf
+WPA_O3_CONF=/data/vendor/wifi/wpa/o3-wpa.conf
+WPA_O3_SOCKS=/data/vendor/wifi/wpa/sockets
+WPA_O3_PID=$BASE/wpa-o3.pid
+WPA_O3_LOG=$BASE/wpa-o3.log
+WPA_CMD='import os,socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+s.bind(b"\0o3-net-%d" % os.getpid())
+s.connect("/run/wpa-sock/wlan0")
+s.sendall(b"SELECT_NETWORK 0\n")'
+
+wifi_start() {
+  [ -f "$WIFI_CONF" ] || { echo "wifi: no saved network ($WIFI_CONF)"; return 0; }
+  SSID=$(grep '^ssid=' "$WIFI_CONF" 2>/dev/null | cut -d= -f2-)
+  PSK=$(grep '^psk=' "$WIFI_CONF" 2>/dev/null | cut -d= -f2-)
+  [ -n "$SSID" ] && [ -n "$PSK" ] || { echo "wifi: incomplete credentials"; return 0; }
+  {
+    echo "ctrl_interface=$WPA_O3_SOCKS"
+    echo "update_config=0"
+    echo "ap_scan=1"
+    echo "network={"
+    echo "	ssid=\"$SSID\""
+    echo "	psk=\"$PSK\""
+    echo "	key_mgmt=WPA-PSK"
+    echo "}"
+  } > "$WPA_O3_CONF"
+  chown 1010:1010 "$WPA_O3_CONF"; chmod 600 "$WPA_O3_CONF"
+  setprop ctl.start vendor.wifi_hal_legacy 2>/dev/null
+  sleep 1
+  ip link set wlan0 up
+  nohup /vendor/bin/hw/wpa_supplicant -i wlan0 -c "$WPA_O3_CONF" -Dnl80211 -O"$WPA_O3_SOCKS" -dd > "$WPA_O3_LOG" 2>&1 &
+  echo $! > "$WPA_O3_PID"
+  sleep 3
+  mkdir -p "$R/run/wpa-sock"
+  grep -q " $R/run/wpa-sock " /proc/self/mounts || mount --bind "$WPA_O3_SOCKS" "$R/run/wpa-sock" 2>/dev/null
+  chroot "$R" /usr/bin/python3 -I -c "$WPA_CMD" 2>/dev/null
+  i=0
+  while [ $i -lt 40 ]; do [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" = "1" ] && break; sleep 0.5; i=$((i + 1)); done
+  if [ "$(cat /sys/class/net/wlan0/carrier 2>/dev/null)" != "1" ]; then echo "wifi: no association after 20 s"; return 1; fi
+  echo "wifi: associated"
+  pkill -x dhcpcd 2>/dev/null
+  mkdir -p "$R/run/dhcpcd"
+  chroot "$R" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/dhcpcd -q -4 -t 15 wlan0 >/dev/null 2>&1
+  LEASE=$(chroot "$R" /usr/bin/dhcpcd -4 -U wlan0 2>/dev/null)
+  IP=$(echo "$LEASE" | grep '^ip_address=' | cut -d= -f2)
+  NET=$(echo "$LEASE" | grep '^network_number=' | cut -d= -f2)
+  CIDR=$(echo "$LEASE" | grep '^subnet_cidr=' | cut -d= -f2)
+  GW=$(echo "$LEASE" | grep '^routers=' | cut -d= -f2 | cut -d' ' -f1)
+  DNS=$(echo "$LEASE" | grep '^domain_name_servers=' | cut -d= -f2 | cut -d' ' -f1)
+  [ -n "$IP" ] && [ -n "$GW" ] || { echo "wifi: no DHCP lease"; return 1; }
+  # Android's netd owns the routing rules: locally generated traffic is matched against the
+  # per-interface table named after the interface ("lookup wlan0"), so the routes go there.
+  ip route replace table wlan0 "$NET/${CIDR:-24}" dev wlan0 2>/dev/null
+  ip route replace table wlan0 default via "$GW" dev wlan0 2>/dev/null
+  ip route replace default via "$GW" dev wlan0 onlink 2>/dev/null
+  { [ -n "$DNS" ] && echo "nameserver $DNS"; echo "nameserver 223.5.5.5"; } > "$R/etc/resolv.conf"
+  echo "wifi: up ip=$IP gw=$GW dns=$DNS"
+}
+
+wifi_stop() {
+  [ -f "$WPA_O3_PID" ] || [ -d /sys/class/net/wlan0 ] || return 0
+  pkill -x wpa_supplicant 2>/dev/null
+  [ -f "$WPA_O3_PID" ] && kill "$(cat "$WPA_O3_PID")" 2>/dev/null
+  rm -f "$WPA_O3_PID"
+  pkill -x dhcpcd 2>/dev/null
+  ip route del default table wlan0 2>/dev/null
+  ip route del default dev wlan0 2>/dev/null
+  ip addr flush dev wlan0 2>/dev/null
+  ip link set wlan0 down 2>/dev/null
+  setprop ctl.stop vendor.wifi_hal_legacy 2>/dev/null
+  echo "wifi: stopped"
+}
+
+
+bt_start() {
+  [ -x "$BASE/bluetooth/o3_aidl_bt_bridge" ] || { echo "bt: bridge binary missing"; return 0; }
+  i=0
+  while [ $i -lt 20 ]; do
+    service check android.hardware.bluetooth.IBluetoothHci/default 2>/dev/null | grep -q ": found" && break
+    sleep 0.5; i=$((i + 1))
+  done
+  pkill -f "o3_aidl_bt_bridge" 2>/dev/null || true
+  sleep 0.3
+  mkdir -p "$BASE/logs"
+  : > "$BASE/logs/bt-aidl.log"
+  nohup "$BASE/bluetooth/o3_aidl_bt_bridge" 4716 >> "$BASE/logs/bt-aidl.log" 2>&1 </dev/null &
+  echo $! > "$BASE/bt.pid"
+  sleep 1
+  echo "bt: bridge started (pid $(cat "$BASE/bt.pid" 2>/dev/null))"
+}
+
+bt_stop() {
+  pkill -f "o3-bluez-shim" 2>/dev/null || true
+  pkill -f "o3_aidl_bt_bridge" 2>/dev/null || true
+  rm -f "$BASE/bt.pid" "$BASE/bluez-shim.pid"
+  echo "bt: stopped"
+}
+
+bt_status() {
+  local bp="" sp=""
+  bp=$(pgrep -f "o3_aidl_bt_bridge" | head -n 1)
+  sp=$(pgrep -f "o3-bluez-shim" | head -n 1)
+  if [ -n "$bp" ] && [ -n "$sp" ]; then
+    echo "bt: running (bridge pid $bp, bluez-shim pid $sp)"
+  elif [ -n "$bp" ]; then
+    echo "bt: bridge only (pid $bp)"
+  else
+    echo "bt: stopped"
+  fi
+}
+
+ai_start() {
+  local model="${1:-qwen4}"
+  local backend="${2:-vulkan}"
+  local threads="${3:-4}"
+  [ -f /data/local/tmp/o3_llm/start_llama_server.sh ] || { echo "ai: /data/local/tmp/o3_llm missing"; return 0; }
+  if pgrep -x llama-server >/dev/null 2>&1; then
+    echo "ai: already running (pid $(pgrep -x llama-server | head -n 1))"
+    return 0
+  fi
+  sh /data/local/tmp/o3_llm/start_llama_server.sh "$model" "$backend" 8080 127.0.0.1 "$threads"
+}
+
+ai_stop() {
+  [ -f /data/local/tmp/o3_llm/stop_llama_server.sh ] && sh /data/local/tmp/o3_llm/stop_llama_server.sh >/dev/null 2>&1 || true
+  pkill -x llama-server 2>/dev/null || true
+  echo "ai: stopped"
+}
+
+ai_status() {
+  local ap=""
+  ap=$(pgrep -x llama-server | head -n 1)
+  if [ -n "$ap" ]; then
+    echo "ai: running (pid $ap)"
+  else
+    echo "ai: stopped"
+  fi
+}
+
+
+fp_start() {
+  [ -x "$BASE/fingerprint/o3_aidl_fp_bridge" ] || { echo "fp: bridge binary missing"; return 0; }
+  mkdir -p "$BASE/fp" "$R/run/o3-fp" "$BASE/logs"
+  grep -q " $R/run/o3-fp " /proc/self/mounts || mount --bind "$BASE/fp" "$R/run/o3-fp" 2>/dev/null || true
+  pkill -f "o3_aidl_fp_bridge" 2>/dev/null || true
+  sleep 0.3
+  : > "$BASE/logs/fp-bridge.log"
+  nohup "$BASE/fingerprint/o3_aidl_fp_bridge" "$BASE/fp/fp.sock" >> "$BASE/logs/fp-bridge.log" 2>&1 </dev/null &
+  echo $! > "$BASE/fp.pid"
+  sleep 0.8
+  echo "fp: bridge started (pid $(cat "$BASE/fp.pid" 2>/dev/null))"
+}
+
+fp_stop() {
+  pkill -f "o3_aidl_fp_bridge" 2>/dev/null || true
+  rm -f "$BASE/fp.pid" "$BASE/fp/fp.sock"
+  echo "fp: stopped"
+}
+
+fp_status() {
+  local fp=""
+  fp=$(pgrep -f "o3_aidl_fp_bridge" | head -n 1)
+  if [ -n "$fp" ]; then
+    echo "fp: running (pid $fp)"
+  else
+    echo "fp: stopped"
+  fi
+}
+
+mic_start() {
+  local mb="$BASE/audio/o3_aidl_audio_source"
+  [ -x "$mb" ] || { echo "mic: binary missing ($mb)"; return 1; }
+  if pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1; then
+    echo "mic: already running"
+    return 0
+  fi
+  mkdir -p "$BASE/logs"
+  for _try in 1 2 3; do
+    nohup "$mb" --sr 48000 --frames 960 4715 > "$BASE/logs/aidl-source.log" 2>&1 &
+    echo $! > "$BASE/mic.pid"
+    sleep 1.2
+    pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1 && break
+    sleep 1.0
+  done
+  if pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1; then
+    echo "mic: running (pid $(cat "$BASE/mic.pid"))"
+  else
+    echo "mic: failed to start"
+    return 1
+  fi
+}
+
+mic_stop() {
+  chroot "$R" /usr/bin/pkill -f "o3-mic-bridge" 2>/dev/null || true
+  pkill -f "o3_aidl_audio_source" 2>/dev/null || true
+  rm -f "$BASE/mic.pid"
+  echo "mic: stopped"
+}
+
+mic_status() {
+  local mp=""
+  mp=$(pgrep -f "o3_aidl_audio_source" | head -n 1)
+  if [ -n "$mp" ]; then echo "mic: running (pid $mp)"; else echo "mic: stopped"; fi
+}
+
+cam_start() {
+  local cb="$BASE/camera/o3_cam_bridge"
+  [ -x "$cb" ] || { echo "cam: binary missing ($cb)"; return 1; }
+  mkdir -p "$BASE/cam" "$R/run/o3-cam" "$BASE/logs"
+  chown 0:1000 "$BASE/cam" 2>/dev/null; chmod 775 "$BASE/cam" 2>/dev/null
+  [ -f "$BASE/cam/camera_id" ] || { echo "1 1920 1080" > "$BASE/cam/camera_id"; chmod 664 "$BASE/cam/camera_id"; }
+  mounted "$R/run/o3-cam" || mount -o bind "$BASE/cam" "$R/run/o3-cam"
+  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1; then
+    echo "cam: already running"
+    return 0
+  fi
+  nohup "$cb" "$BASE/cam/cam.sock" --cam 1 --size 1920x1080 > "$BASE/logs/cam-bridge.log" 2>&1 &
+  echo $! > "$BASE/cam.pid"
+  sleep 0.5
+  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1; then
+    echo "cam: running (pid $(cat "$BASE/cam.pid"))"
+  else
+    echo "cam: failed to start"
+    return 1
+  fi
+}
+
+cam_stop() {
+  chroot "$R" /usr/bin/pkill -f "o3-pw-camera" 2>/dev/null || true
+  pkill -f "o3_cam_bridge" 2>/dev/null || true
+  rm -f "$BASE/cam.pid" "$BASE/cam/cam.sock"
+  echo "cam: stopped"
+}
+
+cam_status() {
+  local cp=""
+  cp=$(pgrep -f "o3_cam_bridge" | head -n 1)
+  if [ -n "$cp" ]; then echo "cam: running (pid $cp)"; else echo "cam: stopped"; fi
+}
+
+android_graphics_start() {
+  fp_stop
+  bt_stop
+  ai_stop
+  wifi_stop
+  cam_stop
+  mic_stop
+  audio_stop
+  setprop ctl.start "$SVC_HWC"
+  i=0; while [ $i -lt 40 ] && [ "$(svc_state "$SVC_HWC")" != "running" ]; do sleep 0.5; i=$((i + 1)); done
+  sleep 1
+  setprop ctl.start "$SVC_SF"
+  i=0; while [ $i -lt 40 ] && [ "$(svc_state "$SVC_SF")" != "running" ]; do sleep 0.5; i=$((i + 1)); done
+  sleep 1
+  setprop ctl.start zygote
+  i=0; while [ $i -lt 40 ] && [ "$(svc_state zygote)" != "running" ]; do sleep 0.5; i=$((i + 1)); done
+  # Hand the input devices back to Android's input pipeline.
+  for d in /sys/class/input/input*; do echo add > "$d/uevent" 2>/dev/null; done
+  if [ -f "$BASE/.backlight.orig" ]; then
+    cat "$BASE/.backlight.orig" > "$BACKLIGHT/brightness"
+    rm -f "$BASE/.backlight.orig"
+  fi
+  echo o3native > /sys/power/wake_unlock 2>/dev/null
+  echo "android restored: HWC=$(svc_state "$SVC_HWC") SF=$(svc_state "$SVC_SF") zygote=$(svc_state zygote)"
+}
+
+desktop_watchdog() {
+  [ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+  # If desktop_run dies without restoring Android (SIGKILL, lost adb session), bring it back.
+  sleep 15
+  while [ -f "$DLOCK" ] && kill -0 "$(cat "$DLOCK")" 2>/dev/null; do sleep 5; done
+  if [ "$(svc_state "$SVC_SF")" != "running" ] || [ "$(svc_state zygote)" != "running" ]; then
+    echo "[watchdog $(date '+%T')] desktop_run is gone; restoring android" >> "$DLOG"
+    android_graphics_start >> "$DLOG" 2>&1
+  fi
+  rm -f "$DLOCK"
+}
+
+desktop_run() {
+  [ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+  [ -w /dev/cpuset/cgroup.procs ] && echo $$ > /dev/cpuset/cgroup.procs 2>/dev/null || true
+  [ -w /dev/blkio/cgroup.procs ] && echo $$ > /dev/blkio/cgroup.procs 2>/dev/null || true
+  [ -w /dev/cpuctl/cgroup.procs ] && echo $$ > /dev/cpuctl/cgroup.procs 2>/dev/null || true
+  echo $$ > "$DLOCK"
+  echo "=== desktop start $(date '+%F %T') ===" >> "$DLOG"
+  if ! start >> "$DLOG" 2>&1; then echo "container start failed" >> "$DLOG"; rm -f "$DLOCK"; return 1; fi
+  # Keep /run roomy across long sessions
+  mount -o remount,size=256m "$R/run" 2>/dev/null || true
+  gpu-start >> "$DLOG" 2>&1
+  android_graphics_stop >> "$DLOG" 2>&1
+  audio_start >> "$DLOG" 2>&1
+  mic_start >> "$DLOG" 2>&1
+  wifi_start >> "$DLOG" 2>&1
+  bt_start >> "$DLOG" 2>&1
+  fp_start >> "$DLOG" 2>&1
+  cam_start >> "$DLOG" 2>&1
+  ai_start qwen35-4b-q4 cpu 6 >> "$DLOG" 2>&1
+  desktop_backlight &
+  # unshare -m: the session gets a private mount namespace (its own /dev/shm tmpfs).
+  chroot "$R" /usr/bin/unshare -m /usr/local/bin/o3-drm-session >> "$DLOG" 2>&1
+  echo "[o3-native] session exited rc=$?" >> "$DLOG"
+  android_graphics_start >> "$DLOG" 2>&1
+  echo "=== desktop end $(date '+%F %T') ===" >> "$DLOG"
+  rm -f "$DLOCK"
+}
+
+desktop_start() {
+  if [ -f "$DLOCK" ] && _dp="$(cat "$DLOCK" 2>/dev/null)" && [ -n "$_dp" ] && kill -0 "$_dp" 2>/dev/null && grep -q "o3-native" "/proc/$_dp/cmdline" 2>/dev/null; then echo "desktop already running (pid $_dp)"; return 0; fi
+  rm -f "$DLOCK"
+  if command -v setsid >/dev/null 2>&1; then setsid sh "$0" desktop-run </dev/null >/dev/null 2>&1 & else nohup sh "$0" desktop-run </dev/null >/dev/null 2>&1 & fi
+  if command -v setsid >/dev/null 2>&1; then setsid sh "$0" desktop-watchdog </dev/null >/dev/null 2>&1 & else nohup sh "$0" desktop-watchdog </dev/null >/dev/null 2>&1 & fi
+  sleep 2
+  echo "desktop starting in background (log: $DLOG)"
+}
+
+desktop_stop() {
+  # SIGKILL: Hyprland blocks SIGTERM behind a signalfd and never services it while its main
+  # thread is stuck; the session wrapper's exit path restores Android either way.
+  chroot "$R" /usr/bin/pkill -9 -x start-hyprland 2>/dev/null; chroot "$R" /usr/bin/pkill -9 -x Hyprland 2>/dev/null
+  i=0
+  while [ $i -lt 60 ] && [ -f "$DLOCK" ]; do sleep 1; i=$((i + 1)); done
+  if [ -f "$DLOCK" ]; then echo "still shutting down (pid $(cat "$DLOCK"))"; else echo "desktop stopped; Android graphics restored"; fi
+  tail -n 4 "$DLOG"
+}
+
+desktop_status() {
+  if [ -f "$DLOCK" ] && kill -0 "$(cat "$DLOCK")" 2>/dev/null; then
+    echo "desktop running (pid $(cat "$DLOCK")); zygote=$(svc_state zygote) SF=$(svc_state "$SVC_SF") HWC=$(svc_state "$SVC_HWC")"
+  else
+    echo "desktop not running; zygote=$(svc_state zygote) SF=$(svc_state "$SVC_SF") HWC=$(svc_state "$SVC_HWC")"
+  fi
+}
+
+case "$1" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  enter) shift; enter "$@" ;;
+  gpu-start) gpu-start ;;
+  gpu-stop) gpu-stop ;;
+  gpu-log) shift; gpu-log "$@" ;;
+  audio-start) audio_start ;;
+  audio-stop) audio_stop ;;
+  audio-status) audio_status ;;
+  bt-start) bt_start ;;
+  bt-stop) bt_stop ;;
+  bt-status) bt_status ;;
+  fp-start) fp_start ;;
+  fp-stop) fp_stop ;;
+  fp-status) fp_status ;;
+  mic-start) mic_start ;;
+  mic-stop) mic_stop ;;
+  mic-status) mic_status ;;
+  cam-start) cam_start ;;
+  cam-stop) cam_stop ;;
+  cam-status) cam_status ;;
+  ai-start) shift; ai_start "$@" ;;
+  ai-stop) ai_stop ;;
+  ai-status) ai_status ;;
+  desktop-run) desktop_run ;;
+  desktop-watchdog) desktop_watchdog ;;
+  desktop)
+    case "${2:-status}" in
+      start) desktop_start ;;
+      stop) desktop_stop ;;
+      status) desktop_status ;;
+      log) tail -n "${3:-40}" "$DLOG" ;;
+      brightness) echo "${3:-2400}" > "$BASE/.backlight.session"; backlight_set "${3:-2400}" ;;
+      restore) android_graphics_start ;;
+      *) echo "usage: o3-native desktop start|stop|status|log [n]|brightness [0-4095]|restore"; exit 1 ;;
+    esac ;;
+  *) echo "usage: o3-native start|stop|status|enter [cmd]|gpu-start|gpu-stop|gpu-log|desktop start|stop|status|log"; exit 1 ;;
+esac

@@ -1,0 +1,21 @@
+#!/bin/sh
+LOG=/run/o3-logs/o3-exit.log
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+if [ -z "$HYPRLAND_INSTANCE_SIGNATURE" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock" ]; then
+  HYPRLAND_INSTANCE_SIGNATURE=""
+  for d in $(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null); do
+    [ -S "$XDG_RUNTIME_DIR/hypr/$d/.socket.sock" ] && { HYPRLAND_INSTANCE_SIGNATURE="$d"; break; }
+  done
+  export HYPRLAND_INSTANCE_SIGNATURE
+fi
+echo "[$(date '+%F %T')] o3-exit invoked pid=$$ uid=$(id -u) SIG=$HYPRLAND_INSTANCE_SIGNATURE" >> "$LOG"
+OUT=$(/usr/bin/hyprctl dispatch exit 2>&1)
+RC=$?
+echo "  hyprctl rc=$RC out=$OUT" >> "$LOG"
+sleep 3
+if pgrep -x Hyprland >/dev/null 2>&1; then
+  echo "  fallback SIGTERM start-hyprland/Hyprland" >> "$LOG"
+  pkill -TERM -x start-hyprland 2>/dev/null
+  pkill -TERM -x Hyprland 2>/dev/null
+fi
+exit $RC
