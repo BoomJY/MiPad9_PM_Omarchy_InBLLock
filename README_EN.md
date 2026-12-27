@@ -120,20 +120,37 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 
 ---
 
-## 5. Roadmap (Active WIP)
+## 5. 💡 Practical Tips & Known Quirks
 
-- [x] Direct-DRM Omarchy `v4.6.3` + `start-hyprland` watchdog integration
-- [x] Audio / Mic / Bluetooth / Fingerprint / Camera bridges
-- [x] One-click bidirectional Android ↔ Omarchy switcher
-- [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` tuning & standalone 4-CU NPU engine
-- [ ] **Faster switch time**: parallelize `ai_start` / `bt` / `fp` / `cam` in `o3-native desktop_run` (`~25–35s → ~8–12s`)
-- [ ] Unlock `gemmMN.elf` `I8×I4` (W4A8) `sdp`/`gw` numerical packing
-- [ ] Hybrid **NPU Prefill + CPU SME2 Decode** prototype
-- [ ] Benchmark **Gemma 4 E4B + LiteRT v2.4.0 (`Mali-G2-Ultra NX`)**
+> [!TIP]
+> Quick notes from real-hardware testing before daily use:
+
+- **⚠️ Do NOT switch to `144Hz`**: Stay on the default **`120Hz`** (`3408×2272@120Hz`). Switching to `144Hz` may cause flicker, jitter, or display mode issues.
+- **👆 Touch responsiveness & auto-brightness**: Touch/touchpad responsiveness tuning and ambient-light-sensor auto-brightness are **still being actively adapted and improved**. Adjust brightness manually via the top bar or `o3-native desktop brightness <0-4095>`.
+- **🌐 Wi-Fi conflict fix**: Earlier builds spawned a second `vendor wpa_supplicant` alongside `NetworkManager` on re-entry (breaking DNS/video). Fixed in `main` (`e3cbbc9`) via `wifi_start()`.
+- **🤖 Snappier `Qwen3.5` responses**: Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default thinking tokens and output `content` directly.
+- **⏱️ Switch startup time**: Android → Omarchy currently starts subsystems sequentially (~`25–35s`); parallel startup is planned for the next release.
 
 ---
 
-## 6. Safety Rules
+## 6. Roadmap (Active Optimization)
+
+### ✅ Done (v1.0)
+- [x] Direct-DRM Omarchy `v4.6.3` + `start-hyprland` watchdog integration
+- [x] Audio / Mic / Bluetooth / Fingerprint / Camera bridges
+- [x] One-click bidirectional Android ↔ Omarchy switcher
+- [x] `wifi_start()` fix preventing duplicate `wpa_supplicant` conflict
+- [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` tuning & standalone 4-CU NPU engine
+
+### 🚧 Next Version Plan (v1.1)
+1. **🎨 Custom polished theme**: A cohesive, tablet-friendly visual theme, scaling, bar, and Dock design.
+2. **⚡ Compatibility & performance**: Parallelized startup (`~25–35s → ~8–12s`), **touch/touchpad responsiveness**, **auto-brightness**, display pacing, and video smoothness.
+3. **🧠 Better local LLM setups**: Higher-value quantizations, small-active MoEs, speculative decoding, `gemmMN.elf` W4A8 packing, hybrid **NPU Prefill + CPU SME2 Decode**, and `Gemma 4 E4B + LiteRT v2.4.0`.
+4. **🛠️ Fun & useful apps**: Original apps built around tablet touch, camera, mic, sensors, and local AI.
+
+---
+
+## 7. Safety Rules
 
 1. **Never run `reboot` / `poweroff` inside Omarchy** — it drops temporary root. Use the top-bar `Android` button or `o3-exit`.
 2. **Keep `MemAvailable` guards & `-lm dio`** to prevent Android OOM hard reboots.

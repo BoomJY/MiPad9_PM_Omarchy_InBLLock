@@ -131,20 +131,37 @@ chmod +x scripts/install.sh
 
 ---
 
-## 五、持续优化路线图（Roadmap）
+## 五、💡 实用小 Tips 与已知适配项
 
-- [x] Direct-DRM Omarchy `v4.6.3` 裸金属运行与 `start-hyprland` 集成
-- [x] 扬声器 / 麦克风 / 蓝牙 / 指纹 / 摄像头 AIDL & PipeWire 桥接
-- [x] Android ↔ Omarchy 双向一键切换（`OmarchySwitch.apk` + `o3.android` 顶栏按钮）
-- [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
-- [ ] **加速切入 Omarchy**：将 `o3-native desktop_run` 中 `ai_start` / `bt` / `fp` / `cam` 改为后台并行/按需拉起（目标 `~25–35s → ~8–12s`）
-- [ ] **解开 `gemmMN.elf` `I8×I4`（W4A8）数值打包**：冲击更高 NPU 端到端 Decode 速度
-- [ ] **NPU Prefill + CPU SME2 Decode 混合推理原型**
-- [ ] **Gemma 4 E4B + LiteRT v2.4.0 (`Mali-G2-Ultra NX`)** 实验后端实测
+> [!TIP]
+> 以下为实机踩坑总结，日常使用前建议快速扫一眼：
+
+- **⚠️ 请勿切换 `144Hz` 刷新率**：请保持默认的 **`120Hz`**（`3408×2272@120Hz`），切换 `144Hz` 易引发闪屏、抖动或显示异常。
+- **👆 跟手性与自动亮度**：触控/触控板跟手性调校、自动亮度（环境光传感器联动背光）目前**仍在持续优化适配中**；当前可通过 `o3-native desktop brightness <0-4095>` 或顶栏亮度调节手动控制。
+- **🌐 Wi-Fi 冲突已修复**：早期版本切回 Omarchy 时可能同时存在 `NetworkManager` 与 `vendor wpa_supplicant` 导致断网（浏览器视频无法加载），最新 `main`（`e3cbbc9`）已在 `wifi_start()` 中修复。
+- **🤖 `Qwen3.5` 首字提速**：默认开启思考模式，调用 API 时加 `"chat_template_kwargs": {"enable_thinking": false}` 可直接秒出正文 `content`。
+- **⏱️ 切换耗时提示**：目前 Android → Omarchy 串行拉起全部桥接与 `llama-server` 约 `25–35s`，后续版本将改为并行/按需启动提速。
 
 ---
 
-## 六、安全与运维红线
+## 六、持续优化路线图（Roadmap）
+
+### ✅ 已完成（v1.0）
+- [x] Direct-DRM Omarchy `v4.6.3` 裸金属运行与 `start-hyprland` 集成
+- [x] 扬声器 / 麦克风 / 蓝牙 / 指纹 / 摄像头 AIDL & PipeWire 桥接
+- [x] Android ↔ Omarchy 双向一键切换（`OmarchySwitch.apk` + `o3.android` 顶栏按钮）
+- [x] `wifi_start()` 修复 `NetworkManager` 与重复 `wpa_supplicant` 冲突
+- [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
+
+### 🚧 下一版本计划（v1.1 — 持续优化中）
+1. **🎨 打造一套漂亮的专属主题**：定制更适配平板大屏与触控的视觉主题、字体比例、状态栏与 Dock 交互。
+2. **⚡ 优化兼容性及性能**：切入速度并行化（`~25–35s → ~8–12s`）、触控与触控板**跟手性**优化、**自动亮度**适配、显示稳帧与视频体验打磨。
+3. **🧠 挖掘本地模型更值得的配置**：探索更高性价比量化、小激活 MoE、投机解码、`gemmMN.elf` W4A8 打包以及 **NPU Prefill + CPU SME2 Decode** 混合推理（并补测 `Gemma 4 E4B + LiteRT v2.4.0`）。
+4. **🛠️ 开发一些有趣的应用**：结合平板触控、摄像头、麦克风、传感器与本地 AI 打造好玩的原创小应用。
+
+---
+
+## 七、安全与运维红线
 
 1. **禁止在 Omarchy 内 `reboot` / `poweroff`**：会丢失临时 root；退出桌面请点顶栏 **`Android`** 或执行 `o3-exit`。
 2. **保留 `MemAvailable` 检查与 `-lm dio`**：避免 Android OOM 硬重启。
@@ -153,7 +170,7 @@ chmod +x scripts/install.sh
 
 ---
 
-## 七、目录结构
+## 八、目录结构
 
 ```text
 MiPad9_PM_Omarchy_InBLLock/
