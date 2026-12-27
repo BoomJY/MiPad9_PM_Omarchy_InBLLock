@@ -1,0 +1,83 @@
+# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.0
+# Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>]
+param([string]$Serial = $env:ADB_SERIAL)
+$ErrorActionPreference = "Stop"
+
+$ROOT = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$ADB_ARGS = @()
+if ($Serial) { $ADB_ARGS += @("-s", $Serial) }
+
+function Invoke-Adb {
+  param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)
+  & adb @ADB_ARGS @Rest
+  if ($LASTEXITCODE -ne 0) { throw "adb failed: $($Rest -join ' ')" }
+}
+
+Write-Host "=== [1/5] Checking ADB device & root ===" -ForegroundColor Cyan
+Invoke-Adb get-state | Out-Null
+$idOut = (& adb @ADB_ARGS shell "su -c 'id'") -join ""
+if ($idOut -notmatch "uid=0") { throw "Temporary root (su) required! Activate KernelSU first." }
+
+Write-Host "=== [2/5] Pushing host control & LLM launcher scripts ===" -ForegroundColor Cyan
+Invoke-Adb shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs'"
+Invoke-Adb push "$ROOT\scripts\o3-native" /data/local/tmp/o3-native.new
+Invoke-Adb push "$ROOT\llm_deploy\start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
+Invoke-Adb shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
+
+Write-Host "=== [3/5] Installing Omarchy plugins, desktop entry, o3-exit, o3-hypr-launch ===" -ForegroundColor Cyan
+& adb @ADB_ARGS shell "su -c 'test -d /data/local/omarchy/rootfs/home/droid'"
+if ($LASTEXITCODE -ne 0) {
+  Write-Warning "/data/local/omarchy/rootfs is not mounted yet. Mount your rootfs.img with: su -c '/data/local/omarchy/o3-native start' then re-run."
+  exit 0
+}
+Invoke-Adb push "$ROOT\scripts\o3-hypr-launch" /data/local/tmp/o3-hypr-launch
+Invoke-Adb push "$ROOT\scripts\o3-exit" /data/local/tmp/o3-exit
+Invoke-Adb push "$ROOT\scripts\o3-switch-android.desktop" /data/local/tmp/o3-switch-android.desktop
+
+$remoteSetup = @'
+R=/data/local/omarchy/rootfs
+mv /data/local/tmp/o3-hypr-launch "$R/usr/local/bin/o3-hypr-launch"
+mv /data/local/tmp/o3-exit "$R/usr/local/bin/o3-exit"
+chmod 755 "$R/usr/local/bin/o3-hypr-launch" "$R/usr/local/bin/o3-exit"
+mkdir -p "$R/home/droid/.local/share/applications" "$R/home/droid/.config/omarchy/plugins"
+mv /data/local/tmp/o3-switch-android.desktop "$R/home/droid/.local/share/applications/o3-switch-android.desktop"
+touch /data/local/omarchy/logs/o3-exit.log
+chown system:982 /data/local/omarchy/logs/o3-exit.log
+chmod 666 /data/local/omarchy/logs/o3-exit.log
+CFG="$R/home/droid/.config/omarchy/shell.json"
+if [ -f "$CFG" ]; then
+  cp -a "$CFG" "${CFG}.bak-release" 2>/dev/null || true
+  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p)); r=d["bar"]["layout"]["right"]; any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); json.dump(d, open(p,"w"), indent=2, ensure_ascii=False)'
+  chown system:982 "$CFG"
+fi
+rm -f /data/local/tmp/_o3_setup.sh
+'@ -replace "`r`n", "`n"
+$tmpSh = "$env:TEMP\_o3_setup.sh"
+[IO.File]::WriteAllText($tmpSh, $remoteSetup, [Text.Encoding]::ASCII)
+
+foreach ($p in @("o3.android", "o3.proxy", "o3.camera")) {
+  Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
+  Invoke-Adb push "$ROOT\scripts\plugins\$p\manifest.json" "/data/local/tmp/${p}_manifest.json"
+  Invoke-Adb push "$ROOT\scripts\plugins\$p\BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"
+  Invoke-Adb shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
+}
+
+Write-Host "=== [4/5] Applying remote setup & shell.json patch ===" -ForegroundColor Cyan
+Invoke-Adb push $tmpSh /data/local/tmp/_o3_setup.sh
+Invoke-Adb shell "su -c 'sh /data/local/tmp/_o3_setup.sh'"
+Remove-Item -Force -ErrorAction SilentlyContinue $tmpSh
+
+Write-Host "=== [5/5] Installing OmarchySwitch.apk (if Android active) ===" -ForegroundColor Cyan
+$apk = "$ROOT\OmarchySwitch.apk"
+if (Test-Path $apk) {
+  Invoke-Adb push $apk /data/local/tmp/OmarchySwitch.apk
+  $pmOut = (& adb @ADB_ARGS shell "pm install -r /data/local/tmp/OmarchySwitch.apk") -join "`n"
+  if ($pmOut -match "Success") {
+    Write-Host "SUCCESS: OmarchySwitch.apk installed! Open KernelSU -> Superuser -> enable 'Omarchy'." -ForegroundColor Green
+  } else {
+    Write-Warning "Android PackageManager is paused (Omarchy desktop may be running). Switch to Android and run: adb shell `"pm install -r /data/local/tmp/OmarchySwitch.apk`""
+  }
+}
+
+Write-Host "=== DONE! ===" -ForegroundColor Green
+Write-Host "Next: python llm_deploy\deploy_models.py --models qwen35-4b-q4 --push"

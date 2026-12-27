@@ -1,0 +1,163 @@
+<div align="center">
+
+# 🚀 MiPad9_PM_Omarchy_InBLLock
+
+**Bare-metal Direct-DRM Official Omarchy `v4.6.3` on Locked-Bootloader Xiaomi Pad 9 Pro Max**<br/>
+**Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
+
+[![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
+[![Release](https://img.shields.io/badge/Release-v1.0.0-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases)
+[![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
+[![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
+[![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
+
+[**🇨🇳 简体中文**](README.md) · [**🇺🇸 English**](README_EN.md) · [**📦 Download Release**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) · [**📘 Handoff Guide (ZH)**](docs/HANDOFF_OMARCHY_AND_LLM.md) · [**☕ Support**](#-support--donate)
+
+</div>
+
+> [!IMPORTANT]
+> **🚧 Active Optimization in Progress** — Core desktop, hardware bridges, bidirectional one-click OS switching, and local LLM/NPU engines are hardware-verified. Ongoing work targets faster Android→Omarchy startup (`~25–35s → ~10s`), `gemmMN.elf` W4A8 packing, and hybrid NPU Prefill + SME2 Decode.
+
+> [!CAUTION]
+> **Disclaimer**: This repository contains **NO** vendor proprietary firmware/libraries (`libxnnl.so`, `libxnumd.so`, `.elf`), **NO** model weights (`.gguf`, `.bin`), **NO** `rootfs.img`, and **NO** root exploits or boot persistence tools. Users must supply their own device, OS image, and temporary root environment at their own risk.
+
+---
+
+## ✨ Architecture
+
+```mermaid
+flowchart LR
+    A["Android 17 (Locked BL)<br/>KernelSU Temp Root"] -- "Tap Omarchy App<br/>(OmarchySwitch.apk)" --> B["o3-native desktop_start<br/>setsid + cgroup escape"]
+    B -- "Stop zygote / SF / HWC<br/>Claim /dev/dri/card0" --> C["start-hyprland<br/>Hyprland v0.57.2 (120Hz)"]
+    C --> D["Omarchy v4.6.3 Desktop<br/>quickshell · wechat · mihomo"]
+    C --> E["AIDL & PipeWire Bridges<br/>Speaker · Mic · BT · FP · Cam"]
+    C --> F["Local AI Inference<br/>llama.cpp (SME2/Vulkan) &<br/>Standalone o3_npu_llm_fast"]
+    D -- "Top-bar Android Button<br/>(o3.android → o3-exit)" --> A
+```
+
+---
+
+## 1. Prerequisites
+
+### On Tablet
+- **Device**: Xiaomi Pad 9 Pro Max (`yingtian` / `M367FC`), XRING O3 10-core (SME2/SVE2/i8mm/bf16) + `Mali-G2-Ultra-NX MC16` + 4-CU NPU.
+- **OS & Root**: Android 17 (API 37), locked bootloader with **user-provided temporary root (KernelSU)**.
+- **Memory & Storage**: `~15 GiB` usable LPDDR6 (safe LLM budget `7–10 GB`); `≥ 60 GB` free `/data`.
+- **Container Image**: User-provided `/data/local/omarchy/rootfs.img` (mounted at `/data/local/omarchy/rootfs`).
+- **Proxy (Optional)**: `mihomo` (`127.0.0.1:7890`, Web UI `:9090/ui/`).
+
+### On PC
+- **Using the Release bundle**: `adb` (plus `python3` for `deploy_models.py`).
+- **Building from source (optional)**: `JDK 8` + `Android Build Tools` + `android.jar` (`OmarchySwitch.apk`); `Android NDK r29` (`bridges/` & `npu_engine/`).
+
+---
+
+## 2. ⚡ One-Click Release Deployment
+
+1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.0.zip`** from [**Releases · v1.0.0**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
+2. Connect your temp-rooted tablet and run:
+   ```powershell
+   # Windows PowerShell
+   .\scripts\install.ps1
+   # Or specify serial:
+   .\scripts\install.ps1 -Serial <DEVICE_SERIAL>
+   ```
+   ```bash
+   # Linux / macOS
+   chmod +x scripts/install.sh && ./scripts/install.sh [DEVICE_SERIAL]
+   ```
+3. **One-time KernelSU Grant (Required)**: While on Android, open **KernelSU → Superuser → enable `Omarchy` (`com.o3lab.switcher`)**.
+   > If `install` ran while Omarchy was active (Android `PackageManager` paused), return to Android and run:
+   > ```bash
+   > adb shell "pm install -r /data/local/tmp/OmarchySwitch.apk"
+   > ```
+4. **Pull & Launch Local LLMs (Optional)**:
+   ```bash
+   python llm_deploy/deploy_models.py --list
+   python llm_deploy/deploy_models.py --no-proxy --models qwen35-4b-q4 --push --bench-on-device
+   adb shell "su -c 'sh /data/local/tmp/o3_llm/start_llama_server.sh qwen35-4b-q4 cpu 8080 127.0.0.1 6 8192'"
+   ```
+
+---
+
+## 3. Verified Features
+
+| Component | Status | Details |
+| --- | :---: | --- |
+| Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, screensaver `150s`, `wechat-bin` |
+| Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
+| BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
+| One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button (`o3.android` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
+| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support |
+| Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
+
+---
+
+## 4. Local LLM & NPU Benchmarks
+
+### A. `llama.cpp` (`p=256, n=64, -lzm on -lm dio`)
+| Model | Quant / Size | Best Config | `pp256` (t/s) | `tg64` (t/s) | `MemAvailable` | Role |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| **`Qwen3.5-4B`** (default) | `Q4_K_M` (`2.54 GiB`) | **`CPU SME2` (`taskset 3f0 -t 6`)** | **`114.67`** | **`17.63`** (live `17.75`) | **`5.50–6.17 GiB`** | **Daily driver / Agent API** |
+| `Qwen3.5-9B` | `Q4_K_M` (`5.28 GiB`) | `CPU SME2` (`taskset 3f0 -t 6`) | `73.80` | `10.00` (live `7.96–8.35`) | `3.63 GiB` | Quality Q&A (~95% RAM BW limit) |
+| `Qwen4-35B-A3B` | `UD-IQ1_S` (`20 GB`) | `Mali Vulkan` (`COOPMAT=0, MMVQ=0, -t 4`) | `27.98` | `12.61` (live `8.63–10.76`) | `1.80–2.26 GiB` | Ultra-low-quant MoE baseline |
+
+> **Key Tuning Rules**:
+> - Pin `CPU SME2` to **`taskset 3f0 -t 6`** (mid+prime cores `cpu4..9`). Adding little cores drops `pp256` from `73.80 → 28.88 t/s`.
+> - Set **`GGML_VK_DISABLE_COOPMAT=1`** on Mali Vulkan (enabling COOPMAT makes `Qwen3.5-9B` `pp256` **6.1× slower**).
+> - Avoid CPU+Vulkan layer-splitting on UMA (`-ngl 8/16` dropped `Qwen3.5-9B` decode to `1.08 / 1.73 t/s`).
+> - Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default `reasoning_content` on `Qwen3.5`.
+
+### B. Standalone Zero-`llama.cpp` 4-CU NPU Engine (`npu_engine/o3_npu_llm_fast.c`)
+Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) on **`Qwen2.5-Coder-1.5B-Instruct`** (W8A8 INT8, `1.782 GB`, `0.51 s` load):
+
+| Metric | `o3_npu_llm_fast` (4-CU NPU) | `llama.cpp` Mali Vulkan (Q4_0) | `llama.cpp` CPU SME2 (Q4_0) |
+| --- | ---: | ---: | ---: |
+| **Prefill (t/s)** | **`441.67` (`PP64`) / `487.90` (`PP128`)** (NPU-only **`955.2`**) | `420.19` | `217.66` |
+| **Decode (t/s)** | `14.47–14.94` (NPU-only `16.33`) | `46.94` | `55.19–61.43` |
+
+- Highlights: `midaMemoryAlloc(..., flags=5)` bypasses the `~960 MiB` MCU IOVA cap; `hpc_mbox` IRQs fire exclusively on `cpu1`; `gemmMN.elf` hits `89.26 TOPS (I8×I4)` L2B-resident, while L2B Read DMA caps at `6.60 GB/s`, so the engine uses direct-TMA `matmul.elf` (`55.6–60.2 GB/s` cold DRAM) with `Down split=7` and `LMHead nsplit=16`.
+
+---
+
+## 5. Roadmap (Active WIP)
+
+- [x] Direct-DRM Omarchy `v4.6.3` + `start-hyprland` watchdog integration
+- [x] Audio / Mic / Bluetooth / Fingerprint / Camera bridges
+- [x] One-click bidirectional Android ↔ Omarchy switcher
+- [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` tuning & standalone 4-CU NPU engine
+- [ ] **Faster switch time**: parallelize `ai_start` / `bt` / `fp` / `cam` in `o3-native desktop_run` (`~25–35s → ~8–12s`)
+- [ ] Unlock `gemmMN.elf` `I8×I4` (W4A8) `sdp`/`gw` numerical packing
+- [ ] Hybrid **NPU Prefill + CPU SME2 Decode** prototype
+- [ ] Benchmark **Gemma 4 E4B + LiteRT v2.4.0 (`Mali-G2-Ultra NX`)**
+
+---
+
+## 6. Safety Rules
+
+1. **Never run `reboot` / `poweroff` inside Omarchy** — it drops temporary root. Use the top-bar `Android` button or `o3-exit`.
+2. **Keep `MemAvailable` guards & `-lm dio`** to prevent Android OOM hard reboots.
+3. **Always restore devfreq/cpufreq governors** after NPU/CPU benchmarks (`npu_freq_qos`, `powersave`, `xres`).
+
+---
+
+## ☕ Support / Donate
+
+If this project helped you run Linux or fast local AI on your tablet, feel free to buy the author a coffee (completely voluntary — thank you for supporting ongoing improvements!):
+
+<div align="center">
+
+| WeChat Pay (微信支付) | Alipay (支付宝) |
+| :---: | :---: |
+| <img src="assets/donate_wechat.jpg" width="240" alt="WeChat Pay QR" /> | <img src="assets/donate_alipay.jpg" width="240" alt="Alipay QR" /> |
+
+</div>
+
+---
+
+<div align="center">
+
+**Actively Optimized · Stars ⭐ / Issues / PRs Welcome**<br/>
+Licensed under the [MIT License](LICENSE).
+
+</div>
