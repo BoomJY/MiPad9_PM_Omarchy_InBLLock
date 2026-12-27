@@ -61,6 +61,11 @@ foreach ($p in @("o3.android", "o3.proxy", "o3.camera")) {
   Invoke-Adb push "$ROOT\scripts\plugins\$p\BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"
   Invoke-Adb shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 }
+Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
+foreach ($h in @("looknfeel.lua", "input.lua", "autostart.lua")) {
+  Invoke-Adb push "$ROOT\scripts\hypr\$h" "/data/local/tmp/o3_hypr_$h"
+  Invoke-Adb shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f `$DST ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_hypr_$h `$DST; chown system:system `$DST; chmod 644 `$DST'"
+}
 
 Write-Host "=== [4/5] Applying remote setup & shell.json patch ===" -ForegroundColor Cyan
 Invoke-Adb push $tmpSh /data/local/tmp/_o3_setup.sh

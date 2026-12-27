@@ -42,6 +42,11 @@ for p in o3.android o3.proxy o3.camera; do
   "${ADB[@]}" push "$ROOT/scripts/plugins/$p/BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"
   "${ADB[@]}" shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 done
+"${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
+for h in looknfeel.lua input.lua autostart.lua; do
+  "${ADB[@]}" push "$ROOT/scripts/hypr/$h" "/data/local/tmp/o3_hypr_$h"
+  "${ADB[@]}" shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f \"\$DST\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_hypr_$h \"\$DST\"; chown system:system \"\$DST\"; chmod 644 \"\$DST\"'"
+done
 
 echo "=== [4/5] Patching shell.json (idempotent) to add o3.android bar button ==="
 "${ADB[@]}" shell "su -c '
