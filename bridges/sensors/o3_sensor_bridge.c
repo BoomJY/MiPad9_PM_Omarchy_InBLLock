@@ -723,6 +723,10 @@ static int run_daemon(const char *sock_path, int period_ms, int want_handle) {
     bool sess_ready = false;
 
     while (g_running) {
+        struct pollfd spfd = { .fd = srv, .events = POLLIN, .revents = 0 };
+        int spr = poll(&spfd, 1, 500);
+        if (spr == 0) continue;
+        if (spr < 0) { if (errno == EINTR) continue; break; }
         int cli = accept(srv, NULL, NULL);
         if (cli < 0) {
             if (errno == EINTR) continue;

@@ -602,6 +602,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "o3_cam_bridge: READY on %s (default cam=%d %dx%d NV12, on-demand)\n", sock_path, def_cam, def_w, def_h);
 
     while (g_running) {
+        struct pollfd spfd = { .fd = srv, .events = POLLIN, .revents = 0 };
+        int pr = poll(&spfd, 1, 500);
+        if (pr == 0) continue;
+        if (pr < 0) { if (errno == EINTR) continue; break; }
         int cli = accept(srv, NULL, NULL);
         if (cli < 0) { if (errno == EINTR) continue; break; }
         int cam_id = def_cam, w = def_w, h = def_h;

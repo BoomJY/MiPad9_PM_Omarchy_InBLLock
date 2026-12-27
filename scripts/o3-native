@@ -463,14 +463,17 @@ cam_start() {
   chown 0:1000 "$BASE/cam" 2>/dev/null; chmod 775 "$BASE/cam" 2>/dev/null
   [ -f "$BASE/cam/camera_id" ] || { echo "1 1920 1080" > "$BASE/cam/camera_id"; chmod 664 "$BASE/cam/camera_id"; }
   mounted "$R/run/o3-cam" || mount -o bind "$BASE/cam" "$R/run/o3-cam"
-  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1; then
+  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1 && [ -S "$BASE/cam/cam.sock" ]; then
     echo "cam: already running"
     return 0
   fi
+  # Stale process without a bind mount (e.g. started before /run/o3-cam was mounted) must be replaced.
+  pkill -9 -f "o3_cam_bridge" 2>/dev/null || true
+  sleep 0.2
   nohup "$cb" "$BASE/cam/cam.sock" --cam 1 --size 1920x1080 > "$BASE/logs/cam-bridge.log" 2>&1 &
   echo $! > "$BASE/cam.pid"
   sleep 0.5
-  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1; then
+  if pgrep -f "o3_cam_bridge" >/dev/null 2>&1 && [ -S "$BASE/cam/cam.sock" ]; then
     echo "cam: running (pid $(cat "$BASE/cam.pid"))"
   else
     echo "cam: failed to start"
@@ -481,6 +484,8 @@ cam_start() {
 cam_stop() {
   chroot "$R" /usr/bin/pkill -f "o3-pw-camera" 2>/dev/null || true
   pkill -f "o3_cam_bridge" 2>/dev/null || true
+  sleep 0.3
+  pkill -9 -f "o3_cam_bridge" 2>/dev/null || true
   rm -f "$BASE/cam.pid" "$BASE/cam/cam.sock"
   echo "cam: stopped"
 }
@@ -496,10 +501,13 @@ sensor_start() {
   [ -x "$sb" ] || { echo "sensor: binary missing ($sb)"; return 0; }
   mkdir -p "$BASE/sensors" "$R/run/o3-sensors" "$BASE/logs"
   chown 0:1000 "$BASE/sensors" 2>/dev/null; chmod 775 "$BASE/sensors" 2>/dev/null
-  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1; then
+  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1 && [ -S "$BASE/sensors/sensor.sock" ]; then
     echo "sensor: already running"
     return 0
   fi
+  # Stale process without a bind mount (e.g. started before /run/o3-sensors was mounted) must be replaced.
+  pkill -9 -f "$BASE/sensors/o3_sensor_bridge" 2>/dev/null || true
+  sleep 0.2
   : > "$BASE/logs/sensor-bridge.log"
   if command -v setsid >/dev/null 2>&1; then
     setsid "$sb" "$BASE/sensors/sensor.sock" --period-ms 250 >> "$BASE/logs/sensor-bridge.log" 2>&1 < /dev/null &
@@ -508,7 +516,7 @@ sensor_start() {
   fi
   echo $! > "$BASE/sensor.pid"
   sleep 0.6
-  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1; then
+  if pgrep -f "$BASE/sensors/o3_sensor_bridge" >/dev/null 2>&1 && [ -S "$BASE/sensors/sensor.sock" ]; then
     echo "sensor: running (pid $(cat "$BASE/sensor.pid"))"
   else
     echo "sensor: failed to start"
@@ -518,6 +526,8 @@ sensor_start() {
 
 sensor_stop() {
   pkill -f "$BASE/sensors/o3_sensor_bridge" 2>/dev/null || true
+  sleep 0.3
+  pkill -9 -f "$BASE/sensors/o3_sensor_bridge" 2>/dev/null || true
   rm -f "$BASE/sensor.pid" "$BASE/sensors/sensor.sock"
   echo "sensor: stopped"
 }
