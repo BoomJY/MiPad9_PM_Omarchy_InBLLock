@@ -40,7 +40,7 @@ Use this skill when inspecting or controlling tablet hardware, diagnosing deskto
   ```
   Backlight sysfs: `/sys/class/backlight/panel0-backlight/brightness` (`0..4095`).
   Shared state files: `/tmp/o3_screen_state`, `/tmp/o3_blank_brightness`, `/tmp/o3_saved_brightness`, `/tmp/o3_screen_off_ts`, `/tmp/o3_lid_closed`, `/tmp/o3_lid_slept`.
-- **Floating keyboard lid cover (`o3-lid-watch`)**:
+- **Official Xiaomi floating keyboard lid cover (`o3-lid-watch`)**:
   - Watches `xiaomi-hall` `SW_LID` (`disable_algo=1` direct GPIO IRQ mode).
   - Check status: `/home/droid/.local/bin/o3-lid-watch --status` and `/run/o3-logs/lid-watch.log`.
   - When `/tmp/o3_lid_closed` is present, `omarchy-brightness-display on` and `o3-auto-brightness` suppress lockscreen wake/relight.

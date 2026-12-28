@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.0.7
+# Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
+# Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless --include-hypr).
+# Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
+#
+# Usage: ./scripts/update-o3.sh [--serial <ADB_SERIAL>] [--include-hypr] [--disable-screensaver]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SERIAL="${ADB_SERIAL:-}"
+INC_HYPR=0
+DIS_SS=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --serial) SERIAL="${2:-}"; shift 2 ;;
+    --include-hypr) INC_HYPR=1; shift ;;
+    --disable-screensaver) DIS_SS=1; shift ;;
+    -h|--help)
+      echo "Usage: $0 [--serial <ADB_SERIAL>] [--include-hypr] [--disable-screensaver]"
+      exit 0
+      ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) SERIAL="$1"; shift ;;
+  esac
+done
+
+ADB=(adb)
+[ -n "$SERIAL" ] && ADB+=(-s "$SERIAL")
+
+echo "=== [1/4] Checking ADB device & root ==="
+"${ADB[@]}" get-state >/dev/null
+"${ADB[@]}" shell "su -c 'id'" | grep -q "uid=0" || { echo "ERROR: temporary root (su) required!"; exit 1; }
+
+echo "=== [2/4] Pushing updated o3-* scripts, plugins & AI skills ==="
+STAGE="/data/local/tmp/o3_upd"
+"${ADB[@]}" shell "su -c 'rm -rf $STAGE && mkdir -p $STAGE/scripts $STAGE/plugins $STAGE/ai/skills/o3-gpu-compute $STAGE/ai/skills/o3-tablet-ops $STAGE/hypr $STAGE/host && chown -R shell:shell $STAGE && chmod -R 755 $STAGE'"
+
+for f in o3-native o3-hypr-launch o3-exit o3-drm-session \
+         o3-powerd powerprofilesctl flclash \
+         o3-screen-toggle o3-lid-watch o3-idle-guard \
+         o3-auto-brightness o3-fast-charge o3-start-owed \
+         o3-kbd-backlight omarchy-brightness-keyboard omarchy-brightness-display \
+         o3-patch-omarchy o3-launch-shell o3-shell-restart \
+         o3-venus.sh o3-switch-android.desktop; do
+  [ -f "$ROOT/scripts/$f" ] && "${ADB[@]}" push "$ROOT/scripts/$f" "$STAGE/scripts/$f" >/dev/null
+done
+
+for b in o3-audio-bridge o3-mic-bridge; do
+  [ -f "$ROOT/prebuilt/rootfs/home/droid/.local/bin/$b" ] && \
+    "${ADB[@]}" push "$ROOT/prebuilt/rootfs/home/droid/.local/bin/$b" "$STAGE/scripts/$b" >/dev/null
+done
+
+[ -f "$ROOT/llm_deploy/start_llama_server.sh" ] && \
+  "${ADB[@]}" push "$ROOT/llm_deploy/start_llama_server.sh" "$STAGE/start_llama_server.sh" >/dev/null
+
+for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge; do
+  [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "$STAGE/host/${rel##*/}" >/dev/null
+done
+
+for pl in o3.android o3.camera; do
+  if [ -d "$ROOT/scripts/plugins/$pl" ]; then
+    "${ADB[@]}" shell "su -c 'mkdir -p $STAGE/plugins/$pl && chown shell:shell $STAGE/plugins/$pl'" >/dev/null
+    "${ADB[@]}" push "$ROOT/scripts/plugins/$pl/manifest.json" "$STAGE/plugins/$pl/manifest.json" >/dev/null
+    "${ADB[@]}" push "$ROOT/scripts/plugins/$pl/BarWidget.qml" "$STAGE/plugins/$pl/BarWidget.qml" >/dev/null
+  fi
+done
+
+[ -f "$ROOT/scripts/ai/AGENTS.md" ] && "${ADB[@]}" push "$ROOT/scripts/ai/AGENTS.md" "$STAGE/ai/AGENTS.md" >/dev/null
+for sk in o3-gpu-compute o3-tablet-ops; do
+  [ -f "$ROOT/scripts/ai/skills/$sk/SKILL.md" ] && \
+    "${ADB[@]}" push "$ROOT/scripts/ai/skills/$sk/SKILL.md" "$STAGE/ai/skills/$sk/SKILL.md" >/dev/null
+done
+
+if [ "$INC_HYPR" = "1" ]; then
+  for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
+    [ -f "$ROOT/scripts/hypr/$h" ] && "${ADB[@]}" push "$ROOT/scripts/hypr/$h" "$STAGE/hypr/$h" >/dev/null
+  done
+fi
+
+echo "=== [3/4] Applying incremental update on device ==="
+TMP_SH="$(mktemp "${TMPDIR:-/tmp}/o3_update.XXXXXX.sh")"
+trap 'rm -f "$TMP_SH"' EXIT
+cat > "$TMP_SH" <<EOF
+#!/system/bin/sh
+set -e
+STAGE=/data/local/tmp/o3_upd
+B=/data/local/omarchy
+INC_HYPR=${INC_HYPR}
+DIS_SS=${DIS_SS}
+EOF
+cat >> "$TMP_SH" <<'EOF'
+mkdir -p "$B/logs" /data/local/tmp/o3_llm/models
+if [ -f "$STAGE/scripts/o3-native" ]; then
+  [ -f "$B/o3-native" ] && cp -p "$B/o3-native" "$B/o3-native.bak-update" 2>/dev/null || true
+  cp "$STAGE/scripts/o3-native" "$B/o3-native"
+  chmod 755 "$B/o3-native"
+fi
+if [ -f "$STAGE/start_llama_server.sh" ]; then
+  cp "$STAGE/start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
+  chmod 755 /data/local/tmp/o3_llm/start_llama_server.sh
+fi
+
+HPID=$(pidof Hyprland 2>/dev/null | awk '{print $1}')
+LIVE=0
+if [ -n "$HPID" ] && [ -d "/proc/$HPID/root/home/droid" ]; then
+  R="/proc/$HPID/root"
+  LIVE=1
+  echo "[update-o3] live Omarchy detected (Hyprland pid=$HPID); updating in place"
+else
+  [ -f "$B/rootfs.img" ] || { echo "ERROR: $B/rootfs.img not found. Run scripts/install.sh first."; exit 1; }
+  "$B/o3-native" start >/dev/null 2>&1 || true
+  R="$B/rootfs"
+  [ -d "$R/home/droid" ] || { echo "ERROR: failed to mount $R"; exit 1; }
+  echo "[update-o3] Android mode detected; updating mounted rootfs at $R"
+fi
+
+if [ "$LIVE" = "0" ]; then
+  for pair in \
+    "o3_aidl_audio_sink:$B/audio/o3_aidl_audio_sink" \
+    "o3_aidl_audio_source:$B/audio/o3_aidl_audio_source" \
+    "o3_aidl_bt_bridge:$B/bluetooth/o3_aidl_bt_bridge" \
+    "o3_cam_bridge:$B/camera/o3_cam_bridge" \
+    "o3_aidl_fp_bridge:$B/fingerprint/o3_aidl_fp_bridge" \
+    "o3_sensor_bridge:$B/sensors/o3_sensor_bridge"; do
+    name="${pair%%:*}"; dst="${pair#*:}"
+    if [ -f "$STAGE/host/$name" ]; then
+      mkdir -p "$(dirname "$dst")"
+      cp "$STAGE/host/$name" "$dst" && chmod 755 "$dst"
+    fi
+  done
+fi
+
+inst() {
+  src="$1"; dst="$2"; mode="$3"; owner="$4"
+  [ -f "$src" ] || return 0
+  mkdir -p "$(dirname "$dst")"
+  rm -f "$dst"
+  cp "$src" "$dst"
+  chmod "$mode" "$dst"
+  [ -n "$owner" ] && chown "$owner" "$dst"
+}
+
+for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd powerprofilesctl flclash \
+         o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
+         o3-launch-shell o3-shell-restart; do
+  inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
+done
+inst "$STAGE/scripts/o3-venus.sh" "$R/etc/profile.d/o3-venus.sh" 644 "0:0"
+
+for f in omarchy-brightness-keyboard omarchy-brightness-display; do
+  if [ -f "$STAGE/scripts/$f" ]; then
+    [ -f "$R/usr/bin/$f" ] && [ ! -f "$R/usr/bin/$f.o3-orig" ] && cp -p "$R/usr/bin/$f" "$R/usr/bin/$f.o3-orig" 2>/dev/null || true
+    inst "$STAGE/scripts/$f" "$R/usr/bin/$f" 755 "0:0"
+  fi
+done
+
+for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed o3-audio-bridge o3-mic-bridge; do
+  inst "$STAGE/scripts/$f" "$R/home/droid/.local/bin/$f" 755 "1000:982"
+done
+inst "$STAGE/scripts/o3-switch-android.desktop" "$R/home/droid/.local/share/applications/o3-switch-android.desktop" 644 "1000:982"
+
+for pl in o3.android o3.camera; do
+  if [ -d "$STAGE/plugins/$pl" ]; then
+    mkdir -p "$R/home/droid/.config/omarchy/plugins/$pl"
+    inst "$STAGE/plugins/$pl/manifest.json" "$R/home/droid/.config/omarchy/plugins/$pl/manifest.json" 644 "1000:982"
+    inst "$STAGE/plugins/$pl/BarWidget.qml" "$R/home/droid/.config/omarchy/plugins/$pl/BarWidget.qml" 644 "1000:982"
+  fi
+done
+
+if [ -f "$STAGE/ai/AGENTS.md" ]; then
+  DST="$R/home/droid/.config/opencode/AGENTS.md"
+  mkdir -p "$(dirname "$DST")"
+  [ -f "$DST" ] && [ ! -L "$DST" ] && [ ! -f "$DST.bak-update" ] && cp -p "$DST" "$DST.bak-update" 2>/dev/null || true
+  inst "$STAGE/ai/AGENTS.md" "$DST" 644 "1000:982"
+  chown 1000:982 "$R/home/droid/.config/opencode" 2>/dev/null || true
+fi
+for sk in o3-gpu-compute o3-tablet-ops; do
+  inst "$STAGE/ai/skills/$sk/SKILL.md" "$R/home/droid/.agents/skills/$sk/SKILL.md" 644 "1000:982"
+done
+chown -R 1000:982 "$R/home/droid/.agents" 2>/dev/null || true
+
+if [ "$INC_HYPR" = "1" ]; then
+  for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
+    if [ -f "$STAGE/hypr/$h" ]; then
+      DST="$R/home/droid/.config/hypr/$h"
+      [ -f "$DST" ] && cp -p "$DST" "$DST.bak-update" 2>/dev/null || true
+      inst "$STAGE/hypr/$h" "$DST" 644 "1000:982"
+    fi
+  done
+  echo "[update-o3] updated ~/.config/hypr/*.lua (backups saved as *.bak-update)"
+fi
+
+if [ "$DIS_SS" = "1" ] && [ -f "$R/home/droid/.config/omarchy/shell.json" ]; then
+  chroot "$R" /usr/bin/python3 -c '
+import json
+p = "/home/droid/.config/omarchy/shell.json"
+d = json.load(open(p, encoding="utf-8"))
+d.setdefault("idle", {})["screensaver"] = 0
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+'
+  chown 1000:982 "$R/home/droid/.config/omarchy/shell.json"
+  chmod 600 "$R/home/droid/.config/omarchy/shell.json"
+  pkill -f 'omarchy-screensaver' 2>/dev/null || true
+  echo "[update-o3] disabled idle screensaver (screensaver=0)"
+fi
+
+chroot "$R" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
+
+if [ "$LIVE" = "1" ]; then
+  echo "[update-o3] hot-restarting o3-powerd, o3-lid-watch, o3-auto-brightness, o3-audio-bridge, o3-mic-bridge"
+  pkill -f '[o]3-powerd' 2>/dev/null || true
+  pkill -f '[o]3-lid-watch' 2>/dev/null || true
+  pkill -f '[o]3-auto-brightness' 2>/dev/null || true
+  pkill -f '[o]3-audio-bridge' 2>/dev/null || true
+  pkill -f '[o]3-mic-bridge' 2>/dev/null || true
+  pkill -x parec 2>/dev/null || true
+  pkill -x pacat 2>/dev/null || true
+  pkill -f 'socat.*127\.0\.0\.1:471[45]' 2>/dev/null || true
+  sleep 0.6
+  nsenter -t "$HPID" -m -- chroot "$R" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin /bin/bash -c '
+    if [ -x /usr/local/bin/o3-powerd ]; then
+      setsid /usr/local/bin/o3-powerd >>/run/o3-logs/powerd.log 2>&1 </dev/null &
+    fi
+    if [ -x /home/droid/.local/bin/o3-lid-watch ]; then
+      setsid env -i HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 OMARCHY_PATH=/usr/share/omarchy PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin /home/droid/.local/bin/o3-lid-watch >>/run/o3-logs/lid-watch.log 2>&1 </dev/null &
+    fi
+    if [ -x /usr/local/bin/o3-auto-brightness ]; then
+      setsid setpriv --reuid=1000 --regid=982 --init-groups env -i HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/o3-auto-brightness >>/run/o3-logs/auto-brightness.log 2>&1 </dev/null &
+    fi
+    if [ -x /home/droid/.local/bin/o3-audio-bridge ]; then
+      setsid setpriv --reuid=1000 --regid=982 --init-groups env -i HOME=/home/droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/usr/local/bin:/usr/bin:/bin /home/droid/.local/bin/o3-audio-bridge >>/run/o3-logs/audio-bridge.log 2>&1 </dev/null &
+    fi
+    if [ -x /home/droid/.local/bin/o3-mic-bridge ]; then
+      setsid setpriv --reuid=1000 --regid=982 --init-groups env -i HOME=/home/droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/usr/local/bin:/usr/bin:/bin /home/droid/.local/bin/o3-mic-bridge >>/run/o3-logs/mic-bridge.log 2>&1 </dev/null &
+    fi
+  ' >/dev/null 2>&1 </dev/null
+  if [ "$DIS_SS" = "1" ]; then
+    nsenter -t "$HPID" -m -- chroot "$R" /usr/bin/setpriv --reuid=1000 --regid=982 --init-groups /usr/bin/env HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 OMARCHY_PATH=/usr/share/omarchy PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin /usr/local/bin/o3-shell-restart </dev/null >/dev/null 2>&1 || true
+  fi
+  sleep 1
+  echo "[update-o3] live daemons verified:"
+  ps -A -o PID,ARGS | grep -E 'o3-powerd|o3-lid-watch|o3-auto-brightness|o3-audio-bridge|o3-mic-bridge' | grep -v grep || true
+fi
+
+rm -rf "$STAGE"
+echo "[update-o3] DONE (personal data, themes, Wi-Fi, FlClash, opencode.json preserved)"
+EOF
+
+"${ADB[@]}" push "$TMP_SH" /data/local/tmp/_o3_update.sh >/dev/null
+"${ADB[@]}" shell "su -c 'sh /data/local/tmp/_o3_update.sh && rm -f /data/local/tmp/_o3_update.sh'"
+echo "=== [4/4] o3 incremental update complete! ==="

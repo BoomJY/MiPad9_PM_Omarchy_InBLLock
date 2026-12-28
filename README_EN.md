@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.6-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.0.7-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.6.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.6**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
+1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.7.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.7**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
 2. Connect your temp-rooted tablet (Wi-Fi connected, `≥ 14 GB` free on `/data`) and run the installer. If `/data/local/omarchy/rootfs.img` is not yet present on the tablet, it automatically runs `build-rootfs` to build a clean, sanitized image directly on the tablet from official ArchLinuxARM + Omarchy mirrors (~15–35 min, zero prebuilt image download):
    ```powershell
    # Windows PowerShell
@@ -67,11 +67,20 @@ flowchart LR
    ```
    ```bash
    # Linux / macOS
-   chmod +x scripts/install.sh scripts/build-rootfs.sh
+   chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
    ./scripts/install.sh [DEVICE_SERIAL]
    # Or build rootfs standalone on-device:
    ./scripts/build-rootfs.sh
    ```
+   > **Incremental Update (existing users — `o3-*` components only)**: No need to rebuild `rootfs.img` or overwrite personal files, themes, Wi-Fi, FlClash, `opencode.json`, or `~/.config/hypr/*.lua`. Works both on Android and while Omarchy is running (hot-restarts updated `o3-*` daemons):
+   > ```powershell
+   > # Windows PowerShell (optional: -DisableScreensaver, -IncludeHypr)
+   > .\scripts\update-o3.ps1
+   > ```
+   > ```bash
+   > # Linux / macOS
+   > ./scripts/update-o3.sh [--disable-screensaver] [--include-hypr]
+   > ```
    > **Default Login**: `droid / droid` (`root / root`). Please change passwords with `passwd` if you expose SSH (`2222`).
 3. **One-time KernelSU Grant (Required)**: While on Android, open **KernelSU → Superuser → enable `Omarchy` (`com.o3lab.switcher`)**.
    > If `install` ran while Omarchy was active (Android `PackageManager` paused), return to Android and run:
@@ -91,13 +100,13 @@ flowchart LR
 
 | Component | Status | Details |
 | --- | :---: | --- |
-| Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, screensaver `150s`, `wechat-bin` |
-| Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire |
+| Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, GPU-heavy idle screensaver disabled by default (`lock: 300s`), `wechat-bin` |
+| Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire; event-driven on-demand `o3-audio-bridge` / `o3-mic-bridge` with automatic `HAL STANDBY` when idle |
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
 | One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
-| Power Management | ✅ | `o3-powerd` + `powerprofilesctl` shim wired into Omarchy battery panel (`power-saver` / `balanced` / `performance`) + `o3-screen-toggle` auto power-saver on screen-off + `o3-lid-watch` lid-close (`SW_LID`) auto screen-off/lock |
-| Auto-brightness / Gaze / Idle Guard | ✅ | `o3_sensor_bridge` (SIP3635 ALS) + `o3-auto-brightness` (smooth ambient curve, +18% gaze boost, 5% absent eco dim after 12s, lock-screen eco dim) + `o3-gaze-detect` (low-power paced Haar face/eye detection) + `o3-idle-guard` (suppresses screensaver/auto-lock while work is running) |
-| Floating Keyboard Backlight | ✅ | `o3-kbd-backlight` drives Nanosic keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD) |
+| Power Management | ✅ | `o3-powerd` v2 (33 tuned CPU `xres` + GPU max/polling + Wi-Fi PS sysfs knobs) + `powerprofilesctl` shim (`power-saver` / `balanced` / `performance` + screen-off `standby` profile) + `o3-lid-watch` official Xiaomi floating keyboard cover (`SW_LID`) auto screen-off/lock |
+| Auto-brightness / Gaze / Idle Guard | ✅ | `o3_sensor_bridge` (SIP3635 ALS) + `o3-auto-brightness` (smooth ambient curve, +18% gaze boost, 5% absent eco dim after 12s, lock-screen eco dim) + `o3-gaze-detect` (low-power paced Haar face/eye detection) + `o3-idle-guard` (suppresses auto-lock while work is running) |
+| Official Xiaomi Floating Keyboard Backlight | ✅ | `o3-kbd-backlight` drives the official Xiaomi floating keyboard (Nanosic MCU) backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD) |
 | Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
 | Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support; **no startup autostart** — launch on demand inside the session with `o3-native ai-start` / `start_llama_server.sh`, stop with `o3-native ai-stop` |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
@@ -142,10 +151,10 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 - **🤖 Snappier `Qwen3.5` responses**: Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default thinking tokens and output `content` directly.
 - **⏱️ Switch startup time**: Android → Omarchy currently starts subsystems sequentially (~`25–35s`); parallel startup is planned for the next release.
 - **💤 Idle guard**: `o3-idle-guard` holds a persistent `org.freedesktop.ScreenSaver.Inhibit` while local AI inference, agent tasks (`opencode`, etc. including child processes), builds, downloads, media transcoding or sustained CPU/network load is active. It uses a single 1s sampling window, a 45s rolling grace period so bursty work never drops the inhibit, verifies the D-Bus owner to discard stale cookies after a shell restart, and pauses while the screen is off. Does not touch the Stay Awake toggle (`--status` / `--hold N` / `--release`).
-- **🔋 Power & lid**: Top-bar battery icon switches `power-saver / balanced / performance` via `o3-powerd`; `o3-lid-watch` watches `xiaomi-hall` `SW_LID` (`o3-drm-session` puts `lid_hall` in direct GPIO IRQ mode) to auto lock/screen-off when the floating keyboard cover closes and restore brightness when opened (backlight-only, never DPMS). **Power-key/lock state is unified**: `o3-screen-toggle` and `omarchy-brightness-display` share `/tmp/o3_screen_state`; pressing the power key blanks and locks once without the lock surface bouncing the display back on, the lock screen ignores hover/pointer-enter wake and only blanks after 30s idle. **120W fast charge unlocked**: `o3-fast-charge` clears the Xiaomi MCA software wired-thermal cap (`wired_thermal_remove=1`, resets `cooling_device7` from the 5A level 7, restores `wired_chg_curr=22000000`); `o3-drm-session` starts its daemon automatically (`o3-fast-charge status|apply|restore`); hardware JEITA battery temperature protection and critical trips stay enforced.
+- **🔋 Power & lid**: Top-bar battery icon switches `power-saver / balanced / performance` via `o3-powerd` v2 (33 tuned `xres` + `gpufreq_core` + Wi-Fi PS knobs, plus automatic `standby` profile on screen-off); `o3-lid-watch` watches `xiaomi-hall` `SW_LID` (`o3-drm-session` puts `lid_hall` in direct GPIO IRQ mode) to auto lock/screen-off when the official Xiaomi floating keyboard cover closes (including while already on the lock screen via `/tmp/o3_lid_closed` bounce guard) and restore brightness when opened (backlight-only, never DPMS). **Power-key/lock state is unified**: `o3-screen-toggle` and `omarchy-brightness-display` share `/tmp/o3_screen_state`; pressing the power key blanks and locks once without the lock surface bouncing the display back on, the lock screen ignores hover/pointer-enter wake and only blanks after 30s idle. **120W fast charge unlocked**: `o3-fast-charge` clears the Xiaomi MCA software wired-thermal cap (`wired_thermal_remove=1`, resets `cooling_device7` from the 5A level 7, restores `wired_chg_curr=22000000`); `o3-drm-session` starts its daemon automatically (`o3-fast-charge status|apply|restore`); hardware JEITA battery temperature protection and critical trips stay enforced.
 
 - **🖥️ Quickshell Zink / /run log fix**: every launch path (o3-launch-shell, the patched /usr/bin/omarchy-launch-shell delegate, o3-shell-restart) now guarantees the Venus/Zink environment (including VTEST_SOCKET_NAME=/run/venus/vtest.sock), eliminating ZINK: vkEnumeratePhysicalDevices failed / failed to choose pdev / egl: failed to create dri2 screen; /run tmpfs is expanded from 256M to 512M, stale quickshell/by-id logs are purged per session/restart, and /run/user/1000/hypr/*/hyprland.log is truncated above 8MB to prevent aquamarine DRM spam from filling /run (which caused Quickshell No space left on device).
-- **⌨️ Floating keyboard backlight**: `o3-kbd-backlight` drives the keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD). CLI: `o3-kbd-backlight up|down|cycle|off|restore|status|set <0-100>`.
+- **⌨️ Official Xiaomi floating keyboard backlight**: `o3-kbd-backlight` drives the official Xiaomi floating keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD). CLI: `o3-kbd-backlight up|down|cycle|off|restore|status|set <0-100>`.
 
 ---
 
