@@ -184,7 +184,7 @@ done
 # Built-in AI global AGENTS.md and default skills (OpenCode & ~/.agents/skills)
 if [ -f "$ROOT/scripts/ai/AGENTS.md" ]; then
   "${ADB[@]}" push "$ROOT/scripts/ai/AGENTS.md" /data/local/tmp/o3_AGENTS.md
-  "${ADB[@]}" shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p \"\$DIR\"; DST=\"\$DIR/AGENTS.md\"; [ -f \"\$DST\" ] && [ ! -f \"\$DST.bak-release\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_AGENTS.md \"\$DST\"; chown -R system:982 \"\$DIR\"; chmod 644 \"\$DST\"'"
+  "${ADB[@]}" shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p \"\$DIR\"; DST=\"\$DIR/AGENTS.md\"; [ -f \"\$DST\" ] && [ ! -f \"\$DST.bak-release\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; rm -f \"\$DST\"; mv /data/local/tmp/o3_AGENTS.md \"\$DST\"; chown -R system:982 \"\$DIR\"; chmod 644 \"\$DST\"'"
 fi
 for sk in o3-gpu-compute o3-tablet-ops; do
   [ -f "$ROOT/scripts/ai/skills/$sk/SKILL.md" ] || continue

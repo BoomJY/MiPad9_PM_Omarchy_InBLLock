@@ -349,6 +349,7 @@ if [ -d "$SCRIPTS_DIR" ]; then
   # Built-in AI global AGENTS.md and default skills (OpenCode & vendor-neutral ~/.agents/skills)
   if [ -f "$SCRIPTS_DIR/ai/AGENTS.md" ]; then
     mkdir -p /home/droid/.config/opencode
+    rm -f /home/droid/.config/opencode/AGENTS.md
     install -m 644 "$SCRIPTS_DIR/ai/AGENTS.md" /home/droid/.config/opencode/AGENTS.md
     sed -i 's/\r$//' /home/droid/.config/opencode/AGENTS.md
   fi

@@ -1,18 +1,253 @@
-#!/bin/sh
-set -u
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-export PATH=/usr/local/bin:/usr/bin:/bin
-while true; do
-  if pactl info >/dev/null 2>&1; then
-    if ! pactl list sinks short 2>/dev/null | grep -q '^[^ ]*[[:space:]]o3_mic_feed[[:space:]]'; then
-      pactl load-module module-null-sink sink_name=o3_mic_feed rate=48000 channels=2 format=s16le sink_properties=device.description=O3_Mic_Feed_Internal >/dev/null 2>&1 || true
-    fi
-    if ! pactl list sources short 2>/dev/null | grep -q '^[^ ]*[[:space:]]o3_builtin_mic[[:space:]]'; then
-      pactl load-module module-remap-source source_name=o3_builtin_mic master=o3_mic_feed.monitor channels=2 rate=48000 format=s16le source_properties='device.description="Xiaomi\ Pad\ 9\ Pro\ Max\ Built-In\ Mic"' >/dev/null 2>&1 || true
-    fi
-    pactl set-default-sink o3_aaudio_speakers >/dev/null 2>&1 || true
-    pactl set-default-source o3_builtin_mic >/dev/null 2>&1 || true
-    socat -u TCP:127.0.0.1:4715 STDOUT 2>/dev/null | pacat --playback --raw --device=o3_mic_feed --format=s16le --rate=48000 --channels=2 --latency-msec=40 2>/dev/null || true
-  fi
-  sleep 1
-done
+#!/usr/bin/env python3
+"""On-demand Android AIDL mic -> PipeWire bridge for Xiaomi Pad 9 Pro Max.
+
+Creates the virtual PipeWire source (o3_builtin_mic backed by o3_mic_feed),
+then connects to host o3_aidl_audio_source (127.0.0.1:4715) ONLY while at least
+one uncorked source-output is actively recording from o3_builtin_mic.
+When no app is recording, disconnects cleanly so o3_aidl_audio_source sends
+HAL STANDBY and powers down the microphone ADC / Audio HAL input pipeline.
+"""
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+
+FEED_SINK = "o3_mic_feed"
+MIC_SOURCE = "o3_builtin_mic"
+SPK_SINK = "o3_aaudio_speakers"
+IDLE_GRACE_S = 3.0
+running = True
+
+
+def _on_sig(_sig, _frame):
+    global running
+    running = False
+
+
+def run_pactl(*args):
+    try:
+        res = subprocess.run(
+            ["pactl", *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        )
+        return res.returncode, res.stdout
+    except Exception:
+        return 1, ""
+
+
+def ensure_virtual_mic():
+    rc, _ = run_pactl("info")
+    if rc != 0:
+        return None
+    _, sinks = run_pactl("list", "short", "sinks")
+    has_feed = any(
+        len(line.split("\t")) >= 2 and line.split("\t")[1].strip() == FEED_SINK
+        for line in sinks.splitlines()
+    )
+    if not has_feed:
+        run_pactl(
+            "load-module",
+            "module-null-sink",
+            f"sink_name={FEED_SINK}",
+            "rate=48000",
+            "channels=2",
+            "format=s16le",
+            "sink_properties=device.description=O3_Mic_Feed_Internal",
+        )
+    _, sources = run_pactl("list", "short", "sources")
+    mic_idx = None
+    for line in sources.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[1].strip() == MIC_SOURCE:
+            mic_idx = parts[0].strip()
+            break
+    if not mic_idx:
+        run_pactl(
+            "load-module",
+            "module-remap-source",
+            f"source_name={MIC_SOURCE}",
+            f"master={FEED_SINK}.monitor",
+            "channels=2",
+            "rate=48000",
+            "format=s16le",
+            'source_properties=device.description="Xiaomi Pad 9 Pro Max Built-In Mic"',
+        )
+        _, sources = run_pactl("list", "short", "sources")
+        for line in sources.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[1].strip() == MIC_SOURCE:
+                mic_idx = parts[0].strip()
+                break
+    run_pactl("set-default-sink", SPK_SINK)
+    run_pactl("set-default-source", MIC_SOURCE)
+    return mic_idx
+
+
+def has_active_recorder(mic_idx):
+    if not mic_idx:
+        return False
+    rc, out = run_pactl("list", "source-outputs")
+    if rc != 0 or not out:
+        return False
+    cur_src = None
+    cur_corked = False
+    for raw in out.splitlines() + ["Source Output #END"]:
+        line = raw.strip()
+        if line.startswith("Source Output #"):
+            if cur_src == mic_idx and not cur_corked:
+                return True
+            cur_src = None
+            cur_corked = False
+        elif line.startswith("Source:"):
+            cur_src = line.split(":", 1)[1].strip()
+        elif line.startswith("Corked:"):
+            cur_corked = line.split(":", 1)[1].strip().lower() == "yes"
+    return False
+
+
+class MicPipeline:
+    def __init__(self):
+        self.socat = None
+        self.pacat = None
+
+    def alive(self):
+        return (
+            self.socat is not None
+            and self.pacat is not None
+            and self.socat.poll() is None
+            and self.pacat.poll() is None
+        )
+
+    def start(self):
+        self.stop()
+        self.socat = subprocess.Popen(
+            ["socat", "-u", "TCP:127.0.0.1:4715", "STDOUT"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        self.pacat = subprocess.Popen(
+            [
+                "pacat",
+                "--playback",
+                "--raw",
+                f"--device={FEED_SINK}",
+                "--format=s16le",
+                "--rate=48000",
+                "--channels=2",
+                "--latency-msec=40",
+            ],
+            stdin=self.socat.stdout,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if self.socat.stdout:
+            self.socat.stdout.close()
+
+    def stop(self):
+        for p in (self.socat, self.pacat):
+            if p is not None and p.poll() is None:
+                try:
+                    p.terminate()
+                except OSError:
+                    pass
+        for p in (self.socat, self.pacat):
+            if p is not None:
+                try:
+                    p.wait(timeout=1.0)
+                except Exception:
+                    try:
+                        p.kill()
+                        p.wait(timeout=0.5)
+                    except Exception:
+                        pass
+        self.socat = None
+        self.pacat = None
+
+
+def main():
+    signal.signal(signal.SIGTERM, _on_sig)
+    signal.signal(signal.SIGINT, _on_sig)
+
+    pipe = MicPipeline()
+    try:
+        while running:
+            mic_idx = ensure_virtual_mic()
+            if not mic_idx:
+                pipe.stop()
+                time.sleep(1.0)
+                continue
+
+            sub = subprocess.Popen(
+                ["pactl", "subscribe"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            sel = selectors.DefaultSelector()
+            sel.register(sub.stdout, selectors.EVENT_READ)
+            idle_since = None
+            need_check = True
+
+            try:
+                while running and sub.poll() is None:
+                    if need_check:
+                        need_check = False
+                        active = has_active_recorder(mic_idx)
+                        now = time.monotonic()
+                        if active:
+                            idle_since = None
+                            if not pipe.alive():
+                                pipe.start()
+                        else:
+                            if pipe.alive():
+                                if idle_since is None:
+                                    idle_since = now
+                                elif now - idle_since >= IDLE_GRACE_S:
+                                    pipe.stop()
+                                    idle_since = None
+                            else:
+                                pipe.stop()
+                                idle_since = None
+
+                    wait_s = 1.0 if pipe.alive() else 5.0
+                    events = sel.select(timeout=wait_s)
+                    if not events:
+                        need_check = True
+                        continue
+                    line = sub.stdout.readline()
+                    if not line:
+                        break
+                    if "source-output" in line or "source #" in line:
+                        need_check = True
+            finally:
+                sel.close()
+                if sub.poll() is None:
+                    sub.terminate()
+                    try:
+                        sub.wait(timeout=1.0)
+                    except Exception:
+                        sub.kill()
+                pipe.stop()
+            if running:
+                time.sleep(1.0)
+    finally:
+        pipe.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

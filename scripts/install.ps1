@@ -221,7 +221,7 @@ foreach ($h in @("monitors.lua", "looknfeel.lua", "input.lua", "autostart.lua", 
 $aiAgents = Join-Path $ROOT "scripts\ai\AGENTS.md"
 if (Test-Path $aiAgents) {
   Invoke-Adb push $aiAgents /data/local/tmp/o3_AGENTS.md
-  Invoke-Adb shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p `$DIR; DST=`$DIR/AGENTS.md; [ -f `$DST ] && [ ! -f `$DST.bak-release ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_AGENTS.md `$DST; chown -R system:982 `$DIR; chmod 644 `$DST'"
+  Invoke-Adb shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p `$DIR; DST=`$DIR/AGENTS.md; [ -f `$DST ] && [ ! -f `$DST.bak-release ] && cp -p `$DST `$DST.bak-release || true; rm -f `$DST; mv /data/local/tmp/o3_AGENTS.md `$DST; chown -R system:982 `$DIR; chmod 644 `$DST'"
 }
 foreach ($sk in @("o3-gpu-compute", "o3-tablet-ops")) {
   $skFile = Join-Path $ROOT "scripts\ai\skills\$sk\SKILL.md"
