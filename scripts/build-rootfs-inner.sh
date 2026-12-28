@@ -414,7 +414,7 @@ dock = d.setdefault('dock', {})
 dock['background'] = 'glassy'
 dock['position'] = 'bottom'
 dock['pinned'] = ['omarchy-browser', 'omarchy-terminal', 'omacalc', 'omawrite', 'cliamp']
-d['idle'] = {'screensaver': 150, 'lock': 300}
+d['idle'] = {'screensaver': 0, 'lock': 300}
 d['plugins'] = []
 d['disabledPlugins'] = []
 d.pop('cloneSourceRestores', None)

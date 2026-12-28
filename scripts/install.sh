@@ -198,7 +198,7 @@ echo "=== [5/6] Patching shell.json (o3.android, remove o3.proxy) ==="
   CFG=\"\$R/home/droid/.config/omarchy/shell.json\"
   if [ -f \"\$CFG\" ]; then
     cp -a \"\$CFG\" \"\${CFG}.bak-release\" 2>/dev/null || true
-    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; r=[x for x in r if x.get(\\\"id\\\")!=\\\"o3.proxy\\\"]; any(x.get(\\\"id\\\")==\\\"o3.android\\\" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)), {\\\"id\\\":\\\"o3.android\\\"}); d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
+    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; r=[x for x in r if x.get(\\\"id\\\")!=\\\"o3.proxy\\\"]; any(x.get(\\\"id\\\")==\\\"o3.android\\\" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)), {\\\"id\\\":\\\"o3.android\\\"}); d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; d.setdefault(\\\"idle\\\", {})[\\\"screensaver\\\"]=0; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
     chown system:982 \"\$CFG\"
     chmod 600 \"\$CFG\"
   fi
