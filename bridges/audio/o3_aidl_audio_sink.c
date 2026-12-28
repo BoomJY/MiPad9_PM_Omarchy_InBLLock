@@ -33,6 +33,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -1611,15 +1612,17 @@ static void dsp_post_process(AudioDspState *s, const float *dry_in, float *buf, 
         }
         double in_rms  = sqrt(in2  / (double)(frames * 2));
         double out_rms = sqrt(out2 / (double)(frames * 2));
-        double target = 1.0;
-        if (out_rms > 1e-6 && out_rms > in_rms * 1.12) {
-            target = (in_rms * 1.12) / out_rms;
-            if (target < 0.015) target = 0.015;
-            if (target > 1.0) target = 1.0;
+        if (in_rms > 1e-4 && out_rms > 1e-6) {
+            double target = 1.0;
+            if (out_rms > in_rms * 1.12) {
+                target = (in_rms * 1.12) / out_rms;
+                if (target < 0.015) target = 0.015;
+                if (target > 1.0) target = 1.0;
+            }
+            /* Fast attack (down), smooth release (up) to avoid pumping */
+            double alpha = (target < s->level_smooth) ? 0.35 : 0.05;
+            s->level_smooth += alpha * (target - s->level_smooth);
         }
-        /* Fast attack (down), smooth release (up) to avoid pumping */
-        double alpha = (target < s->level_smooth) ? 0.45 : 0.08;
-        s->level_smooth += alpha * (target - s->level_smooth);
         gain_lin *= (float)s->level_smooth;
     }
 
@@ -1745,6 +1748,7 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
     signal(SIGPIPE, SIG_IGN);
+    setpriority(PRIO_PROCESS, 0, -16); /* high audio priority to prevent UI/CPU stutter */
 
     if (load_binder_ndk() != 0) return 1;
     AIBinder *mod = B.checkService("android.hardware.audio.core.IModule/default");
@@ -1971,7 +1975,7 @@ int main(int argc, char **argv) {
         int cli = accept(srv, NULL, NULL);
         if (cli < 0) continue;
         setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
-        int rcvbuf = 16384;
+        int rcvbuf = 65536;
         setsockopt(cli, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
         int sndbuf = 16384;
         setsockopt(cli, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
@@ -1980,15 +1984,15 @@ int main(int argc, char **argv) {
         int started = 0;
         dsp_reset_filter_state(&g_dsp);
         size_t carry = 0;
-        size_t drop_thresh = want_bytes * 4; /* hard ~40ms latency cap! */
+        size_t drop_thresh = want_bytes * 12; /* ~120ms anti-lag cap (avoids false trims during normal PipeWire bursts) */
         size_t total_dropped = 0;
         uint8_t discard[4096];
 
         while (g_running) {
-            /* Anti-lag: if TCP backlog exceeds ~40ms, fast-forward to latest frame-aligned audio */
+            /* Anti-lag: only trim if TCP backlog exceeds ~120ms */
             int avail = 0;
             if (ioctl(cli, FIONREAD, &avail) == 0 && (size_t)avail > drop_thresh) {
-                size_t to_drop = (size_t)avail - want_bytes * 2;
+                size_t to_drop = (size_t)avail - want_bytes * 4;
                 to_drop = ((to_drop + carry) / in_fb) * in_fb;
                 if (to_drop > carry) to_drop -= carry;
                 size_t dropped_now = 0;
@@ -2014,9 +2018,13 @@ int main(int argc, char **argv) {
                 }
             }
 
-            ssize_t n = recv(cli, buf + carry, want_bytes - carry, 0);
-            if (n <= 0) break;
-            size_t tot = carry + (size_t)n;
+            /* Accumulate exact full HAL period (want_bytes = 480 frames = 10ms) to avoid partial-chunk DMA/Dolby stutters */
+            while (carry < want_bytes && g_running) {
+                ssize_t n = recv(cli, buf + carry, want_bytes - carry, 0);
+                if (n <= 0) { carry = 0; goto client_done; }
+                carry += (size_t)n;
+            }
+            size_t tot = carry;
             size_t frames = tot / in_fb;
             if (frames > 0) {
                 if (!started) {
@@ -2063,6 +2071,7 @@ int main(int argc, char **argv) {
                 carry = tot;
             }
         }
+    client_done:
         if (started) {
             send_hal_cmd(&cmdq, &repq, 5 /* STANDBY */, 0, &rep);
             if (dolby.active) dolby_command(&dolby, 1 /* STOP */);

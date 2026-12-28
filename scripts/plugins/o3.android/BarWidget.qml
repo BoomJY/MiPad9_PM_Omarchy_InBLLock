@@ -35,18 +35,15 @@ BarWidget {
       width: 24
       height: 24
       antialiasing: true
-      readonly property color fgColor: button.active && button.useActiveColor ? button.activeColor : button.foreground
-      onFgColorChanged: requestPaint()
+      readonly property bool isArmed: root.armed
+      onIsArmedChanged: requestPaint()
       Component.onCompleted: requestPaint()
       onPaint: {
         var ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
-        var c = String(fgColor)
-        ctx.strokeStyle = c
-        ctx.fillStyle = c
-        // Xiaomi squircle (超椭圆圆角外框)
-        var x = 2.0, y = 2.0, w = 20.0, h = 20.0, r = 6.2
-        ctx.lineWidth = 1.85
+        // Filled Xiaomi Brand Orange squircle (#FF6900, brighter #FF8533 when armed)
+        var x = 1.5, y = 1.5, w = 21.0, h = 21.0, r = 6.8
+        ctx.fillStyle = isArmed ? "#FF8533" : "#FF6900"
         ctx.beginPath()
         ctx.moveTo(x + r, y)
         ctx.lineTo(x + w - r, y)
@@ -58,11 +55,11 @@ BarWidget {
         ctx.lineTo(x, y + r)
         ctx.quadraticCurveTo(x, y, x + r, y)
         ctx.closePath()
-        ctx.stroke()
+        ctx.fill()
 
-        // Classic Xiaomi "mi" monogram inside squircle
-        // 'm' outer arch: left vertical + top-right curve + right vertical
-        ctx.lineWidth = 1.8
+        // Crisp white Xiaomi "mi" monogram inside orange squircle
+        ctx.strokeStyle = "#FFFFFF"
+        ctx.lineWidth = 2.05
         ctx.lineCap = "round"
         ctx.lineJoin = "round"
         ctx.beginPath()
@@ -79,8 +76,8 @@ BarWidget {
         ctx.stroke()
         // 'i' vertical bar
         ctx.beginPath()
-        ctx.moveTo(16.9, 15.8)
-        ctx.lineTo(16.9, 8.6)
+        ctx.moveTo(17.1, 15.8)
+        ctx.lineTo(17.1, 8.6)
         ctx.stroke()
       }
     }
