@@ -1,0 +1,33 @@
+#!/bin/bash
+# o3-launch-shell - start Omarchy's shell (Quickshell) without systemd, with the same environment
+# omarchy-launch-shell uses. The stock launcher pipes output through systemd-cat, which needs a
+# journal this container does not have.
+export PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin
+: "${OMARCHY_PATH:=/usr/share/omarchy}"; export OMARCHY_PATH
+export OMARCHY_STARTUP_BACKGROUND
+OMARCHY_STARTUP_BACKGROUND=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+export MALLOC_CONF="${MALLOC_CONF:-narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never}"
+export QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1
+
+# Ensure the Venus/Zink GPU stack is exported even when launched outside Hyprland's environment
+# (e.g. a stripped `env -i` restart script). Missing VTEST_SOCKET_NAME makes Zink abort with
+# VK_ERROR_INITIALIZATION_FAILED -> failed to choose pdev -> EGL dri2 screen failure.
+if [ -S /run/venus/vtest.sock ]; then
+  if [ ! -S "${VTEST_SOCKET_NAME:-}" ]; then
+    export VTEST_SOCKET_NAME=/run/venus/vtest.sock
+  fi
+  export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/virtio_icd.aarch64.json}"
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-zink}"
+  export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+  export VN_PERF="${VN_PERF:-no_cmd_batching,no_async_present}"
+  export ZINK_DEBUG="${ZINK_DEBUG:-norp}"
+  export HYPRLAND_EGL_NO_MODIFIERS="${HYPRLAND_EGL_NO_MODIFIERS:-1}"
+fi
+
+# Quickshell never prunes old per-instance dirs under $XDG_RUNTIME_DIR/quickshell/by-id
+# (~98 MB across 34 dirs observed); wipe them before launch when no shell is active.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR/quickshell/by-id" ] && ! pgrep -x quickshell >/dev/null 2>&1; then
+  rm -rf "$XDG_RUNTIME_DIR/quickshell/by-id"/* 2>/dev/null || true
+fi
+
+exec quickshell -n -p "$OMARCHY_PATH/shell"

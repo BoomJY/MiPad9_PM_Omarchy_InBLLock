@@ -46,6 +46,9 @@ Invoke-Adb push "$ROOT\scripts\o3-kbd-backlight" /data/local/tmp/o3-kbd-backligh
 Invoke-Adb push "$ROOT\scripts\omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
 Invoke-Adb push "$ROOT\scripts\omarchy-brightness-display" /data/local/tmp/omarchy-brightness-display
 Invoke-Adb push "$ROOT\scripts\o3-patch-omarchy" /data/local/tmp/o3-patch-omarchy
+Invoke-Adb push "$ROOT\scripts\o3-launch-shell" /data/local/tmp/o3-launch-shell
+Invoke-Adb push "$ROOT\scripts\o3-shell-restart" /data/local/tmp/o3-shell-restart
+Invoke-Adb push "$ROOT\scripts\o3-venus.sh" /data/local/tmp/o3-venus.sh
 Invoke-Adb push "$ROOT\scripts\flclash" /data/local/tmp/flclash
 
 $remoteSetup = @'
@@ -74,7 +77,12 @@ if [ -f "$R/usr/bin/omarchy-brightness-display" ] && [ ! -f "$R/usr/bin/omarchy-
 fi
 mv /data/local/tmp/omarchy-brightness-display "$R/usr/bin/omarchy-brightness-display"
 mv /data/local/tmp/o3-patch-omarchy "$R/usr/local/bin/o3-patch-omarchy"
-chmod 755 "$R/usr/local/bin/o3-patch-omarchy" "$R/usr/bin/omarchy-brightness-display" "$R/usr/local/bin/o3-kbd-backlight" "$R/usr/bin/omarchy-brightness-keyboard" "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed" "$R/usr/local/bin/o3-auto-brightness" "$R/usr/local/bin/o3-fast-charge"
+mv /data/local/tmp/o3-launch-shell "$R/usr/local/bin/o3-launch-shell"
+mv /data/local/tmp/o3-shell-restart "$R/usr/local/bin/o3-shell-restart"
+mkdir -p "$R/etc/profile.d"
+mv /data/local/tmp/o3-venus.sh "$R/etc/profile.d/o3-venus.sh"
+chmod 755 "$R/usr/local/bin/o3-patch-omarchy" "$R/usr/local/bin/o3-launch-shell" "$R/usr/local/bin/o3-shell-restart" "$R/usr/bin/omarchy-brightness-display" "$R/usr/local/bin/o3-kbd-backlight" "$R/usr/bin/omarchy-brightness-keyboard" "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed" "$R/usr/local/bin/o3-auto-brightness" "$R/usr/local/bin/o3-fast-charge"
+chmod 644 "$R/etc/profile.d/o3-venus.sh"
 chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed"
 mv /data/local/tmp/o3-switch-android.desktop "$R/home/droid/.local/share/applications/o3-switch-android.desktop"
 rm -rf "$R/home/droid/.config/omarchy/plugins/o3.proxy"

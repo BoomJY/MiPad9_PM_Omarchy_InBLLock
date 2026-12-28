@@ -1,0 +1,92 @@
+#!/bin/bash
+# o3-shell-restart - restart Omarchy's shell (Quickshell) with the environment Hyprland gives its
+# children. Run inside the session's mount namespace (or via o3_shell_restart.sh from the host).
+#
+# The shell must start from an empty environment: anything inherited from the Android shell that
+# launched this (TMPDIR=/data/local/tmp, which does not exist in the container) breaks apps started
+# from the shell - Chromium fails with "Failed to create socket directory".
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+cd / || exit 1
+
+H=$(pgrep -x Hyprland | head -n 1)
+[ -n "$H" ] || { echo "no Hyprland running"; exit 1; }
+
+# Hyprland's own environment (GPU stack, Wayland, seat, session bus, ...), verbatim...
+mapfile -d '' -t ENV < "/proc/$H/environ"
+# ...plus what its children receive from it at spawn time:
+WD=$(ls /run/user/1000 2>/dev/null | grep '^wayland-' | head -n 1)
+SIG=$(ls /run/user/1000/hypr 2>/dev/null | grep -v '^\.' | head -n 1)
+BUS=$(printf '%s\n' "${ENV[@]}" | grep -m1 '^DBUS_SESSION_BUS_ADDRESS=' | cut -d= -f2-)
+# Only trust it if the bus socket is really there (stale addresses exist in old environments).
+BUSPATH=${BUS#unix:path=}; BUSPATH=${BUSPATH%%,*}
+[ -S "$BUSPATH" ] || BUS=$(for p in /proc/[0-9]*; do cat "$p/environ" 2>/dev/null | tr '\0' '\n' | grep -m1 '^DBUS_SESSION_BUS_ADDRESS=unix:path=/' ; done | while read -r l; do a=${l#DBUS_SESSION_BUS_ADDRESS=}; q=${a#unix:path=}; q=${q%%,*}; [ -S "$q" ] && { echo "$a"; break; }; done | head -n 1)
+[ -n "$WD" ] && [ -n "$BUS" ] || { echo "missing session sockets (wayland: $WD, bus: $BUS)"; exit 1; }
+
+pkill -x quickshell 2>/dev/null
+sleep 2
+# Clean stale Quickshell per-instance log dirs (old restarts leave multi-MB qslogs behind).
+rm -rf /run/user/1000/quickshell/by-id/* 2>/dev/null || true
+
+# Guarantee Venus/Zink variables are present even if Hyprland's environ is missing one.
+if [ -S /run/venus/vtest.sock ]; then
+  case " ${ENV[*]} " in
+    *" VTEST_SOCKET_NAME="*) ;;
+    *) ENV+=("VTEST_SOCKET_NAME=/run/venus/vtest.sock") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" VK_ICD_FILENAMES="*) ;;
+    *) ENV+=("VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" GALLIUM_DRIVER="*) ;;
+    *) ENV+=("GALLIUM_DRIVER=zink") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" MESA_LOADER_DRIVER_OVERRIDE="*) ;;
+    *) ENV+=("MESA_LOADER_DRIVER_OVERRIDE=zink") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" VN_PERF="*) ;;
+    *) ENV+=("VN_PERF=no_cmd_batching,no_async_present") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" ZINK_DEBUG="*) ;;
+    *) ENV+=("ZINK_DEBUG=norp") ;;
+  esac
+  case " ${ENV[*]} " in
+    *" HYPRLAND_EGL_NO_MODIFIERS="*) ;;
+    *) ENV+=("HYPRLAND_EGL_NO_MODIFIERS=1") ;;
+  esac
+fi
+
+# Keep the restart log bounded (it persists on the rootfs /data partition).
+_LOGF=/run/o3-logs/shell-restart.log
+if [ ! -w "$_LOGF" ]; then
+  _LOGF=/tmp/o3-shell-restart.log
+fi
+if [ -f "$_LOGF" ] && [ "$(stat -c %s "$_LOGF" 2>/dev/null || echo 0)" -gt 5242880 ]; then
+  : > "$_LOGF" 2>/dev/null || true
+fi
+
+if [ "$(id -u)" = 0 ]; then
+  RUN=(setpriv --reuid=1000 --regid=1000 --init-groups)
+else
+  RUN=()
+fi
+setsid env -i "${ENV[@]}" \
+  XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY="$WD" DISPLAY=:0 \
+  HYPRLAND_INSTANCE_SIGNATURE="$SIG" DBUS_SESSION_BUS_ADDRESS="$BUS" \
+  "${RUN[@]}" /usr/local/bin/o3-launch-shell \
+  >>"$_LOGF" 2>&1 </dev/null &
+
+Q=
+for _i in $(seq 1 40); do
+  Q=$(pgrep -u 1000 -x quickshell 2>/dev/null | head -n 1)
+  [ -n "$Q" ] && break
+  sleep 0.5
+done
+if [ -z "$Q" ]; then echo "shell did not start; see $_LOGF"; tail -n 5 "$_LOGF"; exit 1; fi
+sleep 1
+echo "shell pid: $Q"
+tr '\0' '\n' < "/proc/$Q/environ" | grep -E '^(DBUS_SESSION_BUS_ADDRESS|WAYLAND_DISPLAY|GALLIUM_DRIVER|VTEST_SOCKET_NAME)=' | cut -c1-90
+tr '\0' '\n' < "/proc/$Q/environ" | grep -q '^TMPDIR=' && echo "WARNING: TMPDIR leaked into the shell env" || echo "shell env clean (no TMPDIR)"

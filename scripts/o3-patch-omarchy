@@ -11,6 +11,10 @@ Applied inside the rootfs by install.sh / install.ps1:
 
 Patches both the upstream lock plugin and any active clone lock plugins under
 /home/droid/.config/omarchy/plugins (e.g. the live-wallpaper fork droid.lock).
+  3. /usr/bin/omarchy-launch-shell: delegate to /usr/local/bin/o3-launch-shell
+     (the stock script pipes through systemd-cat, which has no journal in this
+     container; o3-launch-shell also guarantees Venus/Zink env and cleans stale
+     Quickshell per-instance logs).
 """
 import os
 import shutil
@@ -93,6 +97,38 @@ def patch_lockview(path):
     return 0
 
 
+def patch_omarchy_launch_shell():
+    path = os.path.join(ROOT, "usr/bin/omarchy-launch-shell")
+    target = "/usr/local/bin/o3-launch-shell"
+    if not os.path.isfile(path):
+        return 0
+    backup(path)
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    if "O3: delegate to /usr/local/bin/o3-launch-shell" in src:
+        print("o3-patch-omarchy: %s already ok" % path)
+        return 0
+    if not os.path.isfile(os.path.join(ROOT, target.lstrip("/"))):
+        print("o3-patch-omarchy: %s missing, skipping launcher patch" % target)
+        return 0
+    lines = src.splitlines(keepends=True)
+    insert = (
+        "# O3: delegate to /usr/local/bin/o3-launch-shell (no systemd journal in container;\n"
+        "# guarantees Venus/Zink env and prunes stale Quickshell per-instance logs).\n"
+        "if [ -x " + target + " ]; then\n"
+        "  exec " + target + ' "$@"\n'
+        "fi\n"
+    )
+    if lines and lines[0].startswith("#!"):
+        lines.insert(1, insert)
+    else:
+        lines.insert(0, insert)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("".join(lines))
+    print("o3-patch-omarchy: patched %s" % path)
+    return 0
+
+
 def main():
     dirs = lock_dirs()
     if not dirs:
@@ -102,6 +138,7 @@ def main():
     for d in dirs:
         rc |= patch_service(os.path.join(d, "Service.qml"))
         rc |= patch_lockview(os.path.join(d, "LockView.qml"))
+    rc |= patch_omarchy_launch_shell()
     return rc
 
 

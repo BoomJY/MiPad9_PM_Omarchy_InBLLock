@@ -34,5 +34,6 @@ hl.config({
   debug = {
     damage_tracking = 2,
     disable_logs = true,
+    enable_stdout_logs = false,
   },
 })

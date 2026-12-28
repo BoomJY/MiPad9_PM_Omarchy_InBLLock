@@ -2,6 +2,16 @@
 # o3-hypr-launch - start session helpers and Hyprland for the DRM session.
 # Runs as droid inside dbus-run-session, so DBUS_SESSION_BUS_ADDRESS is already set.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+# Guarantee the Venus/Zink GPU stack even if Hyprland is started without o3-drm-session's env.
+if [ -S /run/venus/vtest.sock ]; then
+  export VTEST_SOCKET_NAME="${VTEST_SOCKET_NAME:-/run/venus/vtest.sock}"
+  export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/virtio_icd.aarch64.json}"
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-zink}"
+  export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+  export VN_PERF="${VN_PERF:-no_cmd_batching,no_async_present}"
+  export ZINK_DEBUG="${ZINK_DEBUG:-norp}"
+  export HYPRLAND_EGL_NO_MODIFIERS="${HYPRLAND_EGL_NO_MODIFIERS:-1}"
+fi
 # The touchpad of the floating keyboard needs libinput to ignore its pressure axis (see
 # /usr/local/lib/o3-nopressure.c). The session's children inherit the variable; the library only
 # touches one ioctl on that one device.
