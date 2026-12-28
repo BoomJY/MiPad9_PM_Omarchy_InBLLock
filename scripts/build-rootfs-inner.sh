@@ -368,6 +368,7 @@ OPENAI_API_KEY=local
 EOF
 
 cat > /home/droid/.config/chromium-flags.conf <<'EOF'
+--no-sandbox
 --ozone-platform=wayland
 --ozone-platform-hint=wayland
 --enable-wayland-ime
