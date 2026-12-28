@@ -24,10 +24,27 @@ if [ -S /run/venus/vtest.sock ]; then
   export HYPRLAND_EGL_NO_MODIFIERS="${HYPRLAND_EGL_NO_MODIFIERS:-1}"
 fi
 
+# Prevent duplicate Quickshell instances: both /usr/share/omarchy/default/hypr/autostart.lua
+# (via the patched omarchy-launch-shell) and ~/.config/hypr/autostart.lua can invoke this
+# script within tens of milliseconds during session start.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/o3-launch-shell.lock"
+  flock -n 9 || exit 0
+fi
+if pgrep -u "$(id -u)" -x quickshell >/dev/null 2>&1; then
+  exit 0
+fi
+
 # Quickshell never prunes old per-instance dirs under $XDG_RUNTIME_DIR/quickshell/by-id
 # (~98 MB across 34 dirs observed); wipe them before launch when no shell is active.
-if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR/quickshell/by-id" ] && ! pgrep -x quickshell >/dev/null 2>&1; then
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR/quickshell/by-id" ]; then
   rm -rf "$XDG_RUNTIME_DIR/quickshell/by-id"/* 2>/dev/null || true
 fi
 
+# Close fd 9 for quickshell so child processes (e.g. o3-exit) never hold the lock open.
+if command -v flock >/dev/null 2>&1; then
+  quickshell -n -p "$OMARCHY_PATH/shell" 9>&- &
+  sleep 3
+  exit 0
+fi
 exec quickshell -n -p "$OMARCHY_PATH/shell"

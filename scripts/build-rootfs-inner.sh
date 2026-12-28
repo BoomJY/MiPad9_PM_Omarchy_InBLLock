@@ -168,6 +168,13 @@ fi
 if [ -e /usr/lib/libdisplay-info.so.4 ] && [ ! -e /usr/lib/libdisplay-info.so.3 ]; then
   ln -sf libdisplay-info.so.4 /usr/lib/libdisplay-info.so.3
 fi
+# Upstream omarchy-hyprland-titlebars may lag behind ArchLinuxARM's libhyprgraphics SONAME,
+# which makes Hyprland show a startup plugin-load error popup. Disable only when a dep is missing.
+if [ -f /usr/lib/omarchy-hyprland-titlebars/titlebars.so ] \
+  && ldd /usr/lib/omarchy-hyprland-titlebars/titlebars.so 2>/dev/null | grep -q 'not found'; then
+  say "  disabling titlebars.so due to missing shared library (upstream ABI lag)"
+  mv -f /usr/lib/omarchy-hyprland-titlebars/titlebars.so /usr/lib/omarchy-hyprland-titlebars/titlebars.so.o3-disabled
+fi
 
 say "4/9 writing tablet configs (NetworkManager, PAM, SSH, Venus env)"
 mkdir -p /etc/pam.d /etc/profile.d /etc/omarchy \
