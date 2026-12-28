@@ -65,7 +65,7 @@ if (-not $Tarball) {
 if (-not (Test-Path $Tarball)) { Fail "tarball not found: $Tarball" }
 
 Write-Host "[build-rootfs] preparing payload on device ($PAYLOAD)"
-Invoke-Adb shell "su -c 'rm -rf $PAYLOAD && mkdir -p $PAYLOAD /data/local/omarchy'"
+Invoke-Adb shell "su -c 'rm -rf $PAYLOAD && mkdir -p $PAYLOAD /data/local/omarchy && chown shell:shell $PAYLOAD && chmod 755 $PAYLOAD'"
 Invoke-Adb push "$ROOT\scripts" "$PAYLOAD/scripts" | Out-Null
 Invoke-Adb push "$ROOT\prebuilt" "$PAYLOAD/prebuilt" | Out-Null
 Write-Host "[build-rootfs] pushing base tarball (~791 MB)..."

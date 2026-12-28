@@ -22,7 +22,7 @@ echo "=== [1/6] Checking ADB device & root ==="
 "${ADB[@]}" shell "su -c 'id'" | grep -q "uid=0" || { echo "ERROR: temporary root (su) required!"; exit 1; }
 
 echo "=== [2/6] Pushing host control & LLM launcher scripts ==="
-"${ADB[@]}" shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs'"
+"${ADB[@]}" shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs && chown shell:shell /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models && chmod 755 /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models'"
 "${ADB[@]}" push "$ROOT/scripts/o3-native" /data/local/tmp/o3-native.new
 "${ADB[@]}" push "$ROOT/llm_deploy/start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
 "${ADB[@]}" shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
@@ -97,7 +97,7 @@ for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl
   [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "/data/local/tmp/${rel##*/}"
 done
 if [ -d "$ROOT/prebuilt/rootfs" ]; then
-  "${ADB[@]}" shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs'"
+  "${ADB[@]}" shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs && chown shell:shell /data/local/tmp/o3_prebuilt_rootfs && chmod 755 /data/local/tmp/o3_prebuilt_rootfs'"
   "${ADB[@]}" push "$ROOT/prebuilt/rootfs/." /data/local/tmp/o3_prebuilt_rootfs/ >/dev/null
 fi
 if [ -f "$ROOT/prebuilt/archives/o3-bt-venv.tar.gz" ]; then

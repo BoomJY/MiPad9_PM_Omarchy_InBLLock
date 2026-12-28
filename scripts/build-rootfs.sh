@@ -83,7 +83,7 @@ fi
 
 PAYLOAD=/data/local/tmp/o3-build
 say "preparing payload on device ($PAYLOAD)"
-"${ADB[@]}" shell "su -c 'rm -rf $PAYLOAD && mkdir -p $PAYLOAD /data/local/omarchy'"
+"${ADB[@]}" shell "su -c 'rm -rf $PAYLOAD && mkdir -p $PAYLOAD /data/local/omarchy && chown shell:shell $PAYLOAD && chmod 755 $PAYLOAD'"
 "${ADB[@]}" push "$ROOT/scripts" "$PAYLOAD/scripts" >/dev/null
 "${ADB[@]}" push "$ROOT/prebuilt" "$PAYLOAD/prebuilt" >/dev/null
 say "pushing base tarball (~791 MB, ~15-40 s over USB)"

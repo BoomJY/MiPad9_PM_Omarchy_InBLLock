@@ -103,7 +103,7 @@ truncate -s 48G "$OUT" || die "truncate failed"
 mke2fs -q -t ext4 -F -L omarchy-clean -d "$STAGE" "$OUT" || die "mke2fs -d failed"
 e2fsck -fn "$OUT" >/dev/null 2>&1 || die "e2fsck failed"
 chmod 644 "$OUT"
-ls -lh "$OUT" | awk '{print "image:",$5,$9}'
+ls -lh "$OUT" | awk '{print "image:",$5,$NF}'
 
 if [ "$COMPRESS" = "1" ]; then
   say "compressing image with zstd (inside built rootfs)"
@@ -117,7 +117,7 @@ if [ "$COMPRESS" = "1" ]; then
   if [ -f "$OUT.zst" ]; then
     chmod 644 "$OUT.zst"
     sha256sum "$OUT.zst" > "$OUT.zst.sha256" 2>/dev/null || true
-    ls -lh "$OUT.zst" | awk '{print "compressed:",$5,$9}'
+    ls -lh "$OUT.zst" | awk '{print "compressed:",$5,$NF}'
   fi
 fi
 

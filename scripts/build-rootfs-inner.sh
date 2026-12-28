@@ -115,7 +115,11 @@ pacman-key --populate omarchy >/dev/null 2>&1 || true
 if ! grep -q '^\[omarchy\]' /etc/pacman.conf; then
   printf '\n[omarchy]\nServer = %s/$arch\n' "$MIRROR_OMARCHY" >> /etc/pacman.conf
 fi
-pacman -Sy --noconfirm >/dev/null
+# Upgrade base packages (expat, glib2, glibc, etc.) first so newly installed
+# python/gtk3/fcitx5 modules never hit ABI mismatches with the older base tarball.
+# Skip kernel/firmware packages because the Android host kernel boots the container.
+say "  upgrading base packages (skipping kernel/firmware)"
+pacman -Syu --noconfirm --ask 4 --overwrite '*' --ignore linux-aarch64,linux-firmware,linux-firmware-whence,linux-firmware-amdgpu,linux-firmware-atheros,linux-firmware-broadcom,linux-firmware-cirrus,linux-firmware-intel,linux-firmware-mediatek,linux-firmware-nvidia,linux-firmware-other,linux-firmware-radeon,linux-firmware-realtek,linux-firmware-marvell,linux-firmware-qcom
 
 say "3/9 installing Omarchy 4.6.3 + tablet stack (long step, ~1.5-2.5 GB download)"
 CORE_PKGS=(
@@ -284,11 +288,17 @@ if [ -f "$PREBUILT_DIR/archives/o3-bt-venv.tar.gz" ]; then
 fi
 if [ ! -x /opt/o3-bt-venv/bin/python ] || ! /opt/o3-bt-venv/bin/python -c 'import bumble, dbus, gi' >/dev/null 2>&1; then
   if command -v uv >/dev/null 2>&1; then
-    say "  (re)creating /opt/o3-bt-venv for current Python via uv"
-    rm -rf /opt/o3-bt-venv
-    uv venv --system-site-packages /opt/o3-bt-venv >/dev/null 2>&1 \
-      && uv pip install --python /opt/o3-bt-venv/bin/python bumble >/dev/null 2>&1 \
-      || say "  (warn: could not install bumble into /opt/o3-bt-venv; Bluetooth shim optional)"
+    say "  /opt/o3-bt-venv import check failed; trying rebuild via uv"
+    rm -rf /opt/o3-bt-venv.new
+    if uv venv --system-site-packages /opt/o3-bt-venv.new >/dev/null 2>&1 \
+      && uv pip install --python /opt/o3-bt-venv.new/bin/python bumble >/dev/null 2>&1 \
+      && /opt/o3-bt-venv.new/bin/python -c 'import bumble, dbus, gi' >/dev/null 2>&1; then
+      rm -rf /opt/o3-bt-venv
+      mv /opt/o3-bt-venv.new /opt/o3-bt-venv
+    else
+      rm -rf /opt/o3-bt-venv.new
+      say "  (warn: could not rebuild /opt/o3-bt-venv; keeping extracted prebuilt venv)"
+    fi
   fi
 fi
 
@@ -299,14 +309,15 @@ if [ -d "$SCRIPTS_DIR" ]; then
            o3-launch-shell o3-shell-restart o3-venus.sh; do
     [ -f "$SCRIPTS_DIR/$f" ] || continue
     case "$f" in
-      o3-venus.sh) install -m 644 "$SCRIPTS_DIR/$f" /etc/profile.d/o3-venus.sh ;;
-      *) install -m 755 "$SCRIPTS_DIR/$f" "/usr/local/bin/$f" ;;
+      o3-venus.sh) install -m 644 "$SCRIPTS_DIR/$f" /etc/profile.d/o3-venus.sh; sed -i 's/\r$//' /etc/profile.d/o3-venus.sh ;;
+      *) install -m 755 "$SCRIPTS_DIR/$f" "/usr/local/bin/$f"; sed -i 's/\r$//' "/usr/local/bin/$f" ;;
     esac
   done
   for f in omarchy-brightness-keyboard omarchy-brightness-display; do
     [ -f "$SCRIPTS_DIR/$f" ] || continue
     [ -f "/usr/bin/$f" ] && [ ! -f "/usr/bin/$f.o3-orig" ] && cp -p "/usr/bin/$f" "/usr/bin/$f.o3-orig" 2>/dev/null || true
     install -m 755 "$SCRIPTS_DIR/$f" "/usr/bin/$f"
+    sed -i 's/\r$//' "/usr/bin/$f"
   done
   for p in o3.android o3.camera; do
     if [ -d "$SCRIPTS_DIR/plugins/$p" ]; then
@@ -315,13 +326,18 @@ if [ -d "$SCRIPTS_DIR" ]; then
     fi
   done
   for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
-    [ -f "$SCRIPTS_DIR/hypr/$h" ] && install -m 644 "$SCRIPTS_DIR/hypr/$h" "/home/droid/.config/hypr/$h"
+    [ -f "$SCRIPTS_DIR/hypr/$h" ] || continue
+    install -m 644 "$SCRIPTS_DIR/hypr/$h" "/home/droid/.config/hypr/$h"
+    sed -i 's/\r$//' "/home/droid/.config/hypr/$h"
   done
   if [ -f "$SCRIPTS_DIR/o3-switch-android.desktop" ]; then
     install -m 644 "$SCRIPTS_DIR/o3-switch-android.desktop" /home/droid/.local/share/applications/o3-switch-android.desktop
+    sed -i 's/\r$//' /home/droid/.local/share/applications/o3-switch-android.desktop
   fi
   for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed; do
-    [ -f "$SCRIPTS_DIR/$f" ] && install -m 755 "$SCRIPTS_DIR/$f" "/home/droid/.local/bin/$f"
+    [ -f "$SCRIPTS_DIR/$f" ] || continue
+    install -m 755 "$SCRIPTS_DIR/$f" "/home/droid/.local/bin/$f"
+    sed -i 's/\r$//' "/home/droid/.local/bin/$f"
   done
 fi
 
@@ -396,7 +412,7 @@ touch /home/droid/.local/state/omarchy/toggles/background-intros-off
 
 chown -R "1000:${DROID_GID}" /home/droid
 if [ -x /usr/bin/omarchy-theme-set ] && [ -d /usr/share/omarchy/themes/tokyo-night ]; then
-  su -s /bin/bash droid -c 'HOME=/home/droid XDG_CONFIG_HOME=/home/droid/.config XDG_STATE_HOME=/home/droid/.local/state PATH=/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin omarchy-theme-set tokyo-night' >/dev/null 2>&1 || true
+  su -s /bin/bash droid -c 'HOME=/home/droid XDG_CONFIG_HOME=/home/droid/.config XDG_STATE_HOME=/home/droid/.local/state OMARCHY_PATH=/usr/share/omarchy PATH=/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin omarchy-theme-set tokyo-night' 2>&1 || say "  (warn: omarchy-theme-set returned non-zero)"
 fi
 
 say "7/9 patch Omarchy lock + launch scripts"

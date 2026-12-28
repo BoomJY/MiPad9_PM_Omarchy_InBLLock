@@ -558,13 +558,19 @@ android_graphics_start() {
   sensor_stop
   mic_stop
   audio_stop
-  setprop ctl.start "$SVC_HWC"
+  if [ "$(svc_state "$SVC_HWC")" != "running" ] && [ "$(svc_state "$SVC_HWC")" != "restarting" ]; then
+    setprop ctl.start "$SVC_HWC"
+  fi
   i=0; while [ $i -lt 40 ] && [ "$(svc_state "$SVC_HWC")" != "running" ]; do sleep 0.5; i=$((i + 1)); done
   sleep 1
-  setprop ctl.start "$SVC_SF"
-  i=0; while [ $i -lt 40 ] && [ "$(svc_state "$SVC_SF")" != "running" ]; do sleep 0.5; i=$((i + 1)); done
+  if [ "$(svc_state "$SVC_SF")" != "running" ] && [ "$(svc_state "$SVC_SF")" != "restarting" ]; then
+    setprop ctl.start "$SVC_SF"
+  fi
+  i=0; while [ $i -lt 60 ] && [ "$(svc_state "$SVC_SF")" != "running" ]; do sleep 0.5; i=$((i + 1)); done
   sleep 1
-  setprop ctl.start zygote
+  if [ "$(svc_state zygote)" != "running" ] && [ "$(svc_state zygote)" != "restarting" ]; then
+    setprop ctl.start zygote
+  fi
   i=0; while [ $i -lt 40 ] && [ "$(svc_state zygote)" != "running" ]; do sleep 0.5; i=$((i + 1)); done
   # Hand the input devices back to Android's input pipeline.
   for d in /sys/class/input/input*; do echo add > "$d/uevent" 2>/dev/null; done
@@ -577,14 +583,24 @@ android_graphics_start() {
   echo "android restored: HWC=$(svc_state "$SVC_HWC") SF=$(svc_state "$SVC_SF") zygote=$(svc_state zygote)"
 }
 
+DRESTORED=$BASE/.desktop_restored
+
 desktop_watchdog() {
   [ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
   # If desktop_run dies without restoring Android (SIGKILL, lost adb session), bring it back.
   sleep 15
   while [ -f "$DLOCK" ] && kill -0 "$(cat "$DLOCK")" 2>/dev/null; do sleep 5; done
-  if [ "$(svc_state "$SVC_SF")" != "running" ] || [ "$(svc_state zygote)" != "running" ]; then
-    echo "[watchdog $(date '+%T')] desktop_run is gone; restoring android" >> "$DLOG"
+  # Wait briefly for a clean desktop_run exit sentinel so we never stomp an in-progress SF restart.
+  [ -f "$DRESTORED" ] && { rm -f "$DRESTORED" "$DLOCK"; return 0; }
+  sleep 5
+  [ -f "$DRESTORED" ] && { rm -f "$DRESTORED" "$DLOCK"; return 0; }
+  _sf="$(svc_state "$SVC_SF")"
+  _zy="$(svc_state zygote)"
+  if { [ "$_sf" != "running" ] && [ "$_sf" != "restarting" ]; } || { [ "$_zy" != "running" ] && [ "$_zy" != "restarting" ]; }; then
+    echo "[watchdog $(date '+%T')] desktop_run exited abnormally (SF=$_sf zygote=$_zy); restoring android" >> "$DLOG"
     android_graphics_start >> "$DLOG" 2>&1
+  else
+    echo "[watchdog $(date '+%T')] android already running/restarting (SF=$_sf zygote=$_zy); skipping duplicate restore" >> "$DLOG"
   fi
   rm -f "$DLOCK"
 }
@@ -594,6 +610,7 @@ desktop_run() {
   [ -w /dev/cpuset/cgroup.procs ] && echo $$ > /dev/cpuset/cgroup.procs 2>/dev/null || true
   [ -w /dev/blkio/cgroup.procs ] && echo $$ > /dev/blkio/cgroup.procs 2>/dev/null || true
   [ -w /dev/cpuctl/cgroup.procs ] && echo $$ > /dev/cpuctl/cgroup.procs 2>/dev/null || true
+  rm -f "$DRESTORED"
   echo $$ > "$DLOCK"
   echo "=== desktop start $(date '+%F %T') ===" >> "$DLOG"
   if ! start >> "$DLOG" 2>&1; then echo "container start failed" >> "$DLOG"; rm -f "$DLOCK"; return 1; fi
@@ -615,6 +632,7 @@ desktop_run() {
   echo "[o3-native] session exited rc=$?" >> "$DLOG"
   android_graphics_start >> "$DLOG" 2>&1
   echo "=== desktop end $(date '+%F %T') ===" >> "$DLOG"
+  : > "$DRESTORED"
   rm -f "$DLOCK"
 }
 

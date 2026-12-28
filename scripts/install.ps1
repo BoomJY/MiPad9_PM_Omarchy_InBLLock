@@ -23,7 +23,7 @@ $idOut = (& adb @ADB_ARGS shell "su -c 'id'") -join ""
 if ($idOut -notmatch "uid=0") { throw "Temporary root (su) required! Activate KernelSU first." }
 
 Write-Host "=== [2/6] Pushing host control & LLM launcher scripts ===" -ForegroundColor Cyan
-Invoke-Adb shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs'"
+Invoke-Adb shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs && chown shell:shell /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models && chmod 755 /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models'"
 Invoke-Adb push "$ROOT\scripts\o3-native" /data/local/tmp/o3-native.new
 Invoke-Adb push "$ROOT\llm_deploy\start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
 Invoke-Adb shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
@@ -118,7 +118,7 @@ foreach ($item in $preHost) {
   if (Test-Path $p) { Invoke-Adb push $p $item.dst }
 }
 if (Test-Path (Join-Path $ROOT "prebuilt\rootfs")) {
-  Invoke-Adb shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs'"
+  Invoke-Adb shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs && chown shell:shell /data/local/tmp/o3_prebuilt_rootfs && chmod 755 /data/local/tmp/o3_prebuilt_rootfs'"
   & adb @ADB_ARGS push (Join-Path $ROOT "prebuilt\rootfs\.") /data/local/tmp/o3_prebuilt_rootfs/ | Out-Null
 }
 $btTar = Join-Path $ROOT "prebuilt\archives\o3-bt-venv.tar.gz"

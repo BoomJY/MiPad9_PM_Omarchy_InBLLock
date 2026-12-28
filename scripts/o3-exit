@@ -9,13 +9,24 @@ if [ -z "$HYPRLAND_INSTANCE_SIGNATURE" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/$HYPRL
   export HYPRLAND_INSTANCE_SIGNATURE
 fi
 echo "[$(date '+%F %T')] o3-exit invoked pid=$$ uid=$(id -u) SIG=$HYPRLAND_INSTANCE_SIGNATURE" >> "$LOG"
-OUT=$(/usr/bin/hyprctl dispatch exit 2>&1)
+# Hyprland 0.57+ uses the Lua dispatcher syntax (bare `dispatch exit` fails with rc=7).
+OUT=$(/usr/bin/hyprctl dispatch 'hl.dsp.exit()' 2>&1)
 RC=$?
 echo "  hyprctl rc=$RC out=$OUT" >> "$LOG"
+if [ "$RC" != "0" ]; then
+  OUT2=$(/usr/bin/hyprctl dispatch exit 2>&1)
+  echo "  legacy hyprctl rc=$? out=$OUT2" >> "$LOG"
+fi
 sleep 3
-if pgrep -x Hyprland >/dev/null 2>&1; then
+if pgrep -x Hyprland >/dev/null 2>&1 || pgrep -x start-hyprland >/dev/null 2>&1; then
   echo "  fallback SIGTERM start-hyprland/Hyprland" >> "$LOG"
   pkill -TERM -x start-hyprland 2>/dev/null
   pkill -TERM -x Hyprland 2>/dev/null
+  sleep 2
+fi
+if pgrep -x Hyprland >/dev/null 2>&1 || pgrep -x start-hyprland >/dev/null 2>&1; then
+  echo "  fallback SIGKILL start-hyprland/Hyprland" >> "$LOG"
+  pkill -9 -x start-hyprland 2>/dev/null
+  pkill -9 -x Hyprland 2>/dev/null
 fi
 exit $RC
