@@ -376,8 +376,8 @@ cat > /home/droid/.config/chromium-flags.conf <<'EOF'
 --ignore-gpu-blocklist
 --use-gl=angle
 --use-angle=gles-egl
---disable-gpu-compositing
---disable-gpu-rasterization
+--enable-gpu-rasterization
+--enable-zero-copy
 --disable-features=Vulkan
 --enable-smooth-scrolling
 --enable-features=WebRtcPipeWireCamera

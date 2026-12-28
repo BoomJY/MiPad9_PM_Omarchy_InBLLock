@@ -228,6 +228,24 @@ def write_sysfs(path: str, val: str) -> bool:
         return False
 
 
+def boost_compositor_priority() -> None:
+    """Keep Hyprland and Quickshell at nice -8 so background tabs never starve 120Hz UI."""
+    targets = ("Hyprland", "quickshell")
+    try:
+        for ent in os.scandir("/proc"):
+            if not ent.name.isdigit():
+                continue
+            try:
+                with open(os.path.join(ent.path, "comm"), "r", encoding="utf-8", errors="ignore") as fh:
+                    comm = fh.read().strip()
+                if comm in targets:
+                    os.setpriority(os.PRIO_PROCESS, int(ent.name), -8)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
 def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
     global current_profile
     if name not in PROFILES:
@@ -247,6 +265,8 @@ def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
         for k, v in knobs.items():
             if write_sysfs(f"{base}/{k}", v):
                 ok += 1
+    if name != "standby":
+        boost_compositor_priority()
     try:
         subprocess.run(
             ["iw", "dev", "wlan0", "set", "power_save", cfg["wifi_ps"]],
