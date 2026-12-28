@@ -1137,6 +1137,42 @@ static int dolby_command(DolbyEffect *d, int32_t cmd_id) {
     return ok;
 }
 
+static void dolby_dms_set_dvle(int enable) {
+    AIBinder *dms = B.checkService("vendor.dolby.dms.IDms/default");
+    if (!dms) return;
+    AIBinder_Class *dms_cls = B.defineClass("vendor.dolby.dms.IDms",
+                                            dummy_onCreate, dummy_onDestroy, dummy_onTransact);
+    if (!dms_cls || !B.assocClass(dms, dms_cls)) {
+        B.decStrong(dms);
+        return;
+    }
+    /* DolbyManagerService::EventHandler::parseAndSendParam:
+     * pkt[0] = 0x01000000 (SET_PROFILE_PARAMETER)
+     * pkt[1] = 0
+     * pkt[2] = profile_id (0 = Dynamic)
+     * pkt[3] = param_id   (0x656c7664 = 'dvle' Volume Leveler Enable, little-endian FOURCC)
+     * pkt[4] = value      (0 = OFF, 1 = ON)
+     */
+    int32_t pkt[5] = {
+        0x01000000,
+        0,
+        0,                       /* profile 0 (Dynamic) */
+        103,                     /* ParameterAdapter SLOT 103 -> VolumeLevelerEnable (dvle, 0..1) */
+        enable ? 1 : 0
+    };
+    AParcel *in = NULL, *out = NULL;
+    if (B.prepareTx(dms, &in) == 0) {
+        B.wI32(in, 0x53444150); /* 'SDAP' = setDapParam */
+        B.wByteArr(in, (const int8_t *)pkt, (int32_t)sizeof(pkt));
+        binder_status_t rc = B.transact(dms, 1 /* TX_SEND_COMMAND */, &in, &out, 1 /* FLAG_ONEWAY */);
+        if (rc == 0) {
+            fprintf(stderr, "Dolby DMS: sent SET_PROFILE_PARAM(profile=0, dvle=%d)\n", enable ? 1 : 0);
+        }
+        if (out) B.delParcel(out);
+    }
+    B.decStrong(dms);
+}
+
 static void dolby_set_params(DolbyEffect *d) {
     if (!d->active || !d->effect) return;
     /* 1. Parameter::deviceDescription (tag=1) = [ OUT_SPEAKER (140, "") ] -> activates speaker_landscape 8-speaker tuning */
@@ -1581,8 +1617,15 @@ static void *dsp_ctrl_thread(void *arg) {
             char resp[512];
             pthread_mutex_lock(&g_dsp.mu);
             if (strncmp(req, "SET ", 4) == 0) {
+                int prev_lvl = g_dsp.leveler_en;
                 dsp_parse_kv_locked(&g_dsp, req + 4);
                 dsp_save_locked(&g_dsp);
+                int new_lvl = g_dsp.leveler_en;
+                if (new_lvl != prev_lvl) {
+                    pthread_mutex_unlock(&g_dsp.mu);
+                    dolby_dms_set_dvle(new_lvl);
+                    pthread_mutex_lock(&g_dsp.mu);
+                }
             }
             dsp_format_json_locked(&g_dsp, resp, sizeof(resp));
             pthread_mutex_unlock(&g_dsp.mu);
@@ -1594,39 +1637,15 @@ static void *dsp_ctrl_thread(void *arg) {
     return NULL;
 }
 
-/* Apply anti-leveler loudness guard (when leveler==0) + 10-band biquad EQ + output trim */
+/* Apply 10-band biquad EQ + output trim (no software AGC — Volume Leveler is controlled natively via IDms dvle) */
 static void dsp_post_process(AudioDspState *s, const float *dry_in, float *buf, size_t frames, int dolby_ran) {
+    (void)dry_in;
+    (void)dolby_ran;
     pthread_mutex_lock(&s->mu);
-    int do_guard = (dolby_ran && !s->leveler_en);
     int do_eq = s->any_band_active;
     float gain_lin = s->gain_lin;
 
-    /* 1. Anti-Leveler Loudness Guard: prevents Dolby Volume Leveler (dvle=1) from blasting quiet PipeWire volumes */
-    if (do_guard && frames > 0) {
-        double in2 = 0.0, out2 = 0.0;
-        for (size_t i = 0; i < frames * 2; i++) {
-            double a = (double)dry_in[i];
-            double b = (double)buf[i];
-            in2 += a * a;
-            out2 += b * b;
-        }
-        double in_rms  = sqrt(in2  / (double)(frames * 2));
-        double out_rms = sqrt(out2 / (double)(frames * 2));
-        if (in_rms > 1e-4 && out_rms > 1e-6) {
-            double target = 1.0;
-            if (out_rms > in_rms * 1.12) {
-                target = (in_rms * 1.12) / out_rms;
-                if (target < 0.015) target = 0.015;
-                if (target > 1.0) target = 1.0;
-            }
-            /* Fast attack (down), smooth release (up) to avoid pumping */
-            double alpha = (target < s->level_smooth) ? 0.35 : 0.05;
-            s->level_smooth += alpha * (target - s->level_smooth);
-        }
-        gain_lin *= (float)s->level_smooth;
-    }
-
-    /* 2. 10-band Peaking Biquad EQ (stereo) */
+    /* 1. 10-band Peaking Biquad EQ (stereo) */
     if (do_eq) {
         for (int b = 0; b < EQ_BANDS; b++) {
             if (!s->bq[b].active) continue;
@@ -1886,6 +1905,9 @@ int main(int argc, char **argv) {
         dolby_init(&dolby, sr, buf_frames > 0 ? buf_frames : opt_frames);
     }
     dsp_init(&g_dsp, sr, dolby.active ? 1 : 0);
+    if (dolby.active) {
+        dolby_dms_set_dvle(g_dsp.leveler_en);
+    }
 
     if (mode_test) {
         if (dolby.active) dolby_command(&dolby, 0 /* START */);
