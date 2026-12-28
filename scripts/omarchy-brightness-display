@@ -71,10 +71,10 @@ if [[ $step == "off" ]]; then
     echo "$cur" > "$SAVED"
     if command -v powerprofilesctl >/dev/null 2>&1; then
       prev=$(powerprofilesctl get 2>/dev/null || true)
-      if [[ -n $prev && $prev != "power-saver" ]]; then
+      if [[ -n $prev && ! -f $SAVED_PROF ]]; then
         echo "$prev" > "$SAVED_PROF"
       fi
-      powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
+      powerprofilesctl apply-temp standby >/dev/null 2>&1 || powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
     fi
     echo 0 > "$BL" 2>/dev/null || true
   fi

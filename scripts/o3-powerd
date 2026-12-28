@@ -1,9 +1,12 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Lightweight root power-profile daemon for Xiaomi Pad 9 Pro Max (XRING O3).
 
 Listens on /run/o3-power/ctl.sock (0660 root:users) so non-root clients
 (powerprofilesctl / Omarchy top-bar battery panel) can safely switch between
 power-saver, balanced, and performance without sudoers or systemd.
+Also supports an internal temporary 'standby' profile (via apply-temp standby)
+used by o3-screen-toggle / omarchy-brightness-display while the screen is off
+to clamp xres boost spikes and GPU devfreq polling without breaking mi_thermald.
 Never disables mi_thermald or silicon thermal trip points.
 """
 import os
@@ -18,24 +21,188 @@ STATE_DIR = "/var/lib/o3-power"
 STATE_FILE = os.path.join(STATE_DIR, "profile")
 LOG_FILE = "/run/o3-logs/powerd.log"
 
+PUBLIC_PROFILES = ("performance", "balanced", "power-saver")
+
 PROFILES = {
+    # Internal screen-off profile (apply-temp only; not persisted or shown in list).
+    "standby": {
+        "gpu_policy": "0",
+        "gpu_max_freq": "238740000",
+        "gpu_polling_ms": "100",
+        "wifi_ps": "on",
+        "xres": {
+            "policy0": {
+                "pl": "0",
+                "hispeed_load": "96",
+                "hispeed_freq": "672000",
+                "ed_boost_freq": "417792",
+                "irq_boost_freq": "417792",
+                "rtg_boost_freq": "417792",
+                "iowait_upper_limit": "672000",
+                "above_hispeed_delay": "40000",
+                "rate_limit_us": "20000",
+                "target_loads": "92 672000:95 1065600:98",
+            },
+            "policy4": {
+                "pl": "0",
+                "hispeed_load": "96",
+                "hispeed_freq": "835200",
+                "ed_boost_freq": "556800",
+                "irq_boost_freq": "556800",
+                "rtg_boost_freq": "556800",
+                "iowait_upper_limit": "691200",
+                "above_hispeed_delay": "40000",
+                "rate_limit_us": "20000",
+                "target_loads": "94 835200:97 1296000:99",
+            },
+            "policy8": {
+                "pl": "0",
+                "hispeed_load": "99",
+                "hispeed_freq": "1113600",
+                "ed_boost_freq": "1113600",
+                "irq_boost_freq": "1113600",
+                "rtg_boost_freq": "1113600",
+                "iowait_upper_limit": "1113600",
+                "above_hispeed_delay": "40000",
+                "rate_limit_us": "20000",
+                "target_loads": "97 1497600:99",
+            },
+        },
+    },
+    # Usable on-screen power-saver: smooth reading/coding with tamed boost spikes.
     "power-saver": {
         "gpu_policy": "0",
-        "pl": "0",
-        "hispeed_load": {"policy0": "95", "policy4": "95", "policy8": "98"},
+        "gpu_max_freq": "518400000",
+        "gpu_polling_ms": "40",
         "wifi_ps": "on",
+        "xres": {
+            "policy0": {
+                "pl": "0",
+                "hispeed_load": "94",
+                "hispeed_freq": "912000",
+                "ed_boost_freq": "912000",
+                "irq_boost_freq": "787200",
+                "rtg_boost_freq": "787200",
+                "iowait_upper_limit": "1065600",
+                "above_hispeed_delay": "12000",
+                "rate_limit_us": "4000",
+                "target_loads": "78 787200:85 1209600:92 1785600:96",
+            },
+            "policy4": {
+                "pl": "0",
+                "hispeed_load": "95",
+                "hispeed_freq": "1142400",
+                "ed_boost_freq": "988800",
+                "irq_boost_freq": "835200",
+                "rtg_boost_freq": "835200",
+                "iowait_upper_limit": "988800",
+                "above_hispeed_delay": "15000",
+                "rate_limit_us": "4000",
+                "target_loads": "84 988800:90 1468800:95",
+            },
+            "policy8": {
+                "pl": "0",
+                "hispeed_load": "98",
+                "hispeed_freq": "1497600",
+                "ed_boost_freq": "1113600",
+                "irq_boost_freq": "1113600",
+                "rtg_boost_freq": "1113600",
+                "iowait_upper_limit": "1113600",
+                "above_hispeed_delay": "20000",
+                "rate_limit_us": "4000",
+                "target_loads": "92 1497600:96 2044800:98",
+            },
+        },
     },
+    # Daily 120Hz desktop & dev/trading: crisp responsiveness without wasteful prime-core IRQ spikes.
     "balanced": {
         "gpu_policy": "0",
-        "pl": "1",
-        "hispeed_load": {"policy0": "90", "policy4": "90", "policy8": "95"},
+        "gpu_max_freq": "1248000000",
+        "gpu_polling_ms": "20",
         "wifi_ps": "off",
+        "xres": {
+            "policy0": {
+                "pl": "1",
+                "hispeed_load": "88",
+                "hispeed_freq": "1209600",
+                "ed_boost_freq": "1353600",
+                "irq_boost_freq": "1065600",
+                "rtg_boost_freq": "1065600",
+                "iowait_upper_limit": "1497600",
+                "above_hispeed_delay": "4000",
+                "rate_limit_us": "1000",
+                "target_loads": "62 787200:75 1209600:86 1785600:92 2745600:96",
+            },
+            "policy4": {
+                "pl": "1",
+                "hispeed_load": "90",
+                "hispeed_freq": "1651200",
+                "ed_boost_freq": "1468800",
+                "irq_boost_freq": "1142400",
+                "rtg_boost_freq": "1142400",
+                "iowait_upper_limit": "1296000",
+                "above_hispeed_delay": "4000",
+                "rate_limit_us": "1000",
+                "target_loads": "72 988800:82 1468800:88 2131200:94",
+            },
+            "policy8": {
+                "pl": "1",
+                "hispeed_load": "95",
+                "hispeed_freq": "1497600",
+                "ed_boost_freq": "1497600",
+                "irq_boost_freq": "1497600",
+                "rtg_boost_freq": "1497600",
+                "iowait_upper_limit": "1497600",
+                "above_hispeed_delay": "6000",
+                "rate_limit_us": "1000",
+                "target_loads": "84 2044800:92 2371200:96",
+            },
+        },
     },
+    # Full performance: compiling, backtests, heavy GPU/AI workloads.
     "performance": {
         "gpu_policy": "1",
-        "pl": "1",
-        "hispeed_load": {"policy0": "75", "policy4": "75", "policy8": "85"},
+        "gpu_max_freq": "1593600000",
+        "gpu_polling_ms": "10",
         "wifi_ps": "off",
+        "xres": {
+            "policy0": {
+                "pl": "1",
+                "hispeed_load": "75",
+                "hispeed_freq": "1641600",
+                "ed_boost_freq": "1785600",
+                "irq_boost_freq": "1353600",
+                "rtg_boost_freq": "1353600",
+                "iowait_upper_limit": "1785600",
+                "above_hispeed_delay": "2000",
+                "rate_limit_us": "200",
+                "target_loads": "50 912000:65 1497600:78 2246400:88",
+            },
+            "policy4": {
+                "pl": "1",
+                "hispeed_load": "75",
+                "hispeed_freq": "2131200",
+                "ed_boost_freq": "1968000",
+                "irq_boost_freq": "1468800",
+                "rtg_boost_freq": "1468800",
+                "iowait_upper_limit": "1651200",
+                "above_hispeed_delay": "2000",
+                "rate_limit_us": "200",
+                "target_loads": "55 1142400:70 1804800:82 2668800:90",
+            },
+            "policy8": {
+                "pl": "1",
+                "hispeed_load": "82",
+                "hispeed_freq": "2371200",
+                "ed_boost_freq": "2198400",
+                "irq_boost_freq": "2044800",
+                "rtg_boost_freq": "2044800",
+                "iowait_upper_limit": "2044800",
+                "above_hispeed_delay": "2000",
+                "rate_limit_us": "200",
+                "target_loads": "70 2044800:82 2860800:90",
+            },
+        },
     },
 }
 
@@ -65,16 +232,21 @@ def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
     global current_profile
     if name not in PROFILES:
         return False, f"unknown profile: {name}"
+    if persist and name not in PUBLIC_PROFILES:
+        return False, f"profile {name} is temporary only (use apply-temp)"
     cfg = PROFILES[name]
     ok = 0
     if write_sysfs("/sys/class/devfreq/gpufreq_core/dynamic/policy_index", cfg["gpu_policy"]):
         ok += 1
-    for pol, hload in cfg["hispeed_load"].items():
+    if write_sysfs("/sys/class/devfreq/gpufreq_core/max_freq", cfg["gpu_max_freq"]):
+        ok += 1
+    if write_sysfs("/sys/class/devfreq/gpufreq_core/polling_interval", cfg["gpu_polling_ms"]):
+        ok += 1
+    for pol, knobs in cfg["xres"].items():
         base = f"/sys/devices/system/cpu/cpufreq/{pol}/xres"
-        if write_sysfs(f"{base}/pl", cfg["pl"]):
-            ok += 1
-        if write_sysfs(f"{base}/hispeed_load", hload):
-            ok += 1
+        for k, v in knobs.items():
+            if write_sysfs(f"{base}/{k}", v):
+                ok += 1
     try:
         subprocess.run(
             ["iw", "dev", "wlan0", "set", "power_save", cfg["wifi_ps"]],
@@ -102,11 +274,13 @@ def handle_cmd(raw: str) -> str:
         return "ERR empty"
     cmd = parts[0]
     if cmd == "get":
-        return f"OK {current_profile}"
+        shown = "power-saver" if current_profile == "standby" else current_profile
+        return f"OK {shown}"
     if cmd == "list":
+        shown = "power-saver" if current_profile == "standby" else current_profile
         lines = []
-        for name in ("performance", "balanced", "power-saver"):
-            mark = "*" if name == current_profile else " "
+        for name in PUBLIC_PROFILES:
+            mark = "*" if name == shown else " "
             lines.append(f"{mark} {name}:")
             lines.append("    CpuDriver:  xring_o3_xres")
             lines.append("    PlatformDriver: o3-powerd")
@@ -138,7 +312,7 @@ def main() -> int:
 
     try:
         saved = open(STATE_FILE, "r", encoding="utf-8").read().strip()
-        if saved in PROFILES:
+        if saved in PUBLIC_PROFILES:
             current_profile = saved
     except OSError:
         pass
