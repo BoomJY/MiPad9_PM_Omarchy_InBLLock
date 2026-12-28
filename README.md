@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.3-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.0.4-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -58,7 +58,7 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+1. 前往 [**Releases · v1.0.4**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.4.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
 2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell
