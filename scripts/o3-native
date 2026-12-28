@@ -48,7 +48,7 @@ start() {
   mounted "$R/dev/pts" || mount -t devpts devpts "$R/dev/pts"
   mounted "$R/proc"    || mount -t proc proc "$R/proc"
   mounted "$R/sys"     || { mount -o bind /sys "$R/sys" && mount -o remount,bind,ro "$R/sys"; }
-  mounted "$R/run"     || mount -t tmpfs tmpfs -o mode=755,size=1g "$R/run"
+  mounted "$R/run"     || mount -t tmpfs tmpfs -o mode=755,size=512m "$R/run"
   mkdir -p "$R/run/venus" "$R/tmp" "$R/run/user/0" "$R/run/o3-logs" "$R/run/o3-cam" "$BASE/logs" "$BASE/cam"
   chown 0:1000 "$BASE/cam" 2>/dev/null; chmod 775 "$BASE/cam" 2>/dev/null
   chmod 700 "$R/run/user/0"
@@ -598,7 +598,7 @@ desktop_run() {
   echo "=== desktop start $(date '+%F %T') ===" >> "$DLOG"
   if ! start >> "$DLOG" 2>&1; then echo "container start failed" >> "$DLOG"; rm -f "$DLOCK"; return 1; fi
   # Keep /run roomy across long sessions (quickshell + hyprland logs; was 256m and filled)
-  mount -o remount,size=1g "$R/run" 2>/dev/null || true
+  mount -o remount,size=512m "$R/run" 2>/dev/null || true
   gpu-start >> "$DLOG" 2>&1
   android_graphics_stop >> "$DLOG" 2>&1
   audio_start >> "$DLOG" 2>&1
