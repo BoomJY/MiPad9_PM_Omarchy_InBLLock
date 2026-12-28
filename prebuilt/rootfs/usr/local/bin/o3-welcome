@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+THEME="$(basename "$(readlink -f "$HOME/.config/omarchy/current/theme" 2>/dev/null)" 2>/dev/null || echo unknown)"
+AI_STAT="$(o3-ai --status 2>/dev/null || echo OFFLINE)"
+MEM="$(free -h | awk '/^Mem:/{print $3 " / " $2}')"
+DISK="$(df -h / | awk 'NR==2{print $4 " free"}')"
+DESK="$(pgrep -x Hyprland >/dev/null 2>&1 && echo -e '\033[1;32mRUNNING\033[0m' || echo -e '\033[1;31mSTOPPED\033[0m')"
+GW="$(ip route | awk '/^default/{print $3; exit}')"
+HOST_LINE="Host App offline"
+if [[ -n "$GW" ]]; then
+  HJ="$(curl -s --max-time 0.8 "http://${GW}:8089/host-status" 2>/dev/null || true)"
+  if [[ -n "$HJ" ]]; then
+    HOST_LINE="$(python3 -c 'import sys,json; d=json.loads(sys.argv[1]); print(f"Batt {d.get(\"battery_pct\")}%{\"⚡\" if d.get(\"charging\") else \"\"} ({d.get(\"battery_temp_c\",0):.1f}°C) · Host RAM {d.get(\"ram_avail_mb\",0)/1024:.1f}/{d.get(\"ram_total_mb\",0)/1024:.1f}GB")' "$HJ" 2>/dev/null || echo "Host online")"
+  fi
+fi
+if [[ "$AI_STAT" == ONLINE* ]]; then
+  AI_COLOR="\033[1;32m${AI_STAT}\033[0m"
+else
+  AI_COLOR="\033[1;33mOFFLINE\033[0m"
+fi
+
+echo ""
+echo -e "\033[1;36m╭──────────────────────────────────────────────────────────────╮\033[0m"
+echo -e "\033[1;36m│\033[0m  \033[1;37mOmarchy v4.6.3\033[0m · \033[1;35mXiaomi Pad 9 Pro Max (XRING O3 10-Core)\033[0m   \033[1;36m│\033[0m"
+echo -e "\033[1;36m├──────────────────────────────────────────────────────────────┤\033[0m"
+echo -e "\033[1;36m│\033[0m  Desktop : ${DESK}   Theme : \033[1;34m${THEME}\033[0m"
+echo -e "\033[1;36m│\033[0m  Host AI : ${AI_COLOR} (http://127.0.0.1:8080/v1)"
+echo -e "\033[1;36m│\033[0m  Tablet  : ${HOST_LINE}"
+echo -e "\033[1;36m│\033[0m  VM Sys  : RAM ${MEM} · Disk ${DISK}"
+echo -e "\033[1;36m├──────────────────────────────────────────────────────────────┤\033[0m"
+echo -e "\033[1;36m│\033[0m  \033[1;33mSuper+Space\033[0m 启动器 · \033[1;33mSuper+Enter\033[0m 终端 · \033[1;33mSuper+K\033[0m 软键盘      \033[1;36m│\033[0m"
+echo -e "\033[1;36m│\033[0m  \033[1;33mSuper+Shift+T\033[0m 主题 · \033[1;33mSuper+Shift+W\033[0m 壁纸 · \033[1;33mSuper+Shift+A\033[0m AI  \033[1;36m│\033[0m"
+echo -e "\033[1;36m╰──────────────────────────────────────────────────────────────╯\033[0m"
+echo ""

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+import urllib.request
+
+BASE = os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1").rstrip("/")
+
+def get_models():
+    try:
+        with urllib.request.urlopen(f"{BASE}/models", timeout=2.5) as r:
+            d = json.loads(r.read().decode())
+            return [m.get("id") or m.get("name") for m in d.get("data", [])]
+    except Exception:
+        return []
+
+def stream_chat(model, messages):
+    body = json.dumps({
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": True,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }).encode()
+    req = urllib.request.Request(
+        f"{BASE}/chat/completions",
+        data=body,
+        headers={"Content-Type": "application/json", "Authorization": "Bearer local"},
+    )
+    t0 = time.perf_counter()
+    reply = []
+    tokens = 0
+    with urllib.request.urlopen(req, timeout=180) as r:
+        for raw in r:
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+                delta = chunk["choices"][0].get("delta", {}).get("content", "")
+                if delta:
+                    sys.stdout.write(delta)
+                    sys.stdout.flush()
+                    reply.append(delta)
+                    tokens += 1
+            except Exception:
+                pass
+    dt = max(time.perf_counter() - t0, 1e-3)
+    print(f"\n\033[90m[{tokens} chunks | {dt:.2f}s | ~{tokens/dt:.1f} tok/s via Host Mali GPU]\033[0m\n")
+    return "".join(reply)
+
+def main():
+    models = get_models()
+    if "--status" in sys.argv:
+        if models:
+            print(f"ONLINE ({models[0]})")
+            sys.exit(0)
+        else:
+            print("OFFLINE")
+            sys.exit(1)
+
+    print("\033[1;36m====================================================\033[0m")
+    print("\033[1;36m  XRING O3 Local AI · Host Mali-G2-Ultra-NX Bridge  \033[0m")
+    print("\033[1;36m====================================================\033[0m")
+    if not models:
+        print("\033[1;33mHost llama-server is currently OFFLINE on 127.0.0.1:8080.\033[0m")
+        print("Start it on Android host (adb / Termux):")
+        print("  sh /data/local/tmp/o3_llm/start_llama_server.sh 3b vulkan 8080 0.0.0.0 4")
+        print("\nPress Enter to close...")
+        try:
+            input()
+        except EOFError:
+            pass
+        sys.exit(1)
+
+    model = models[0]
+    print(f"\033[1;32mConnected:\033[0m {BASE}  |  \033[1;35mModel:\033[0m {model}")
+    print("\033[90mType your coding question, /clear to reset, /quit to exit.\033[0m\n")
+
+    if len(sys.argv) > 1:
+        prompt = " ".join(sys.argv[1:])
+        stream_chat(model, [
+            {"role": "system", "content": "You are a concise, expert Linux & coding assistant running locally on Xiaomi Pad 9 Pro Max (XRING O3)."},
+            {"role": "user", "content": prompt},
+        ])
+        return
+
+    history = [
+        {"role": "system", "content": "You are a concise, expert Linux & coding assistant running locally on Xiaomi Pad 9 Pro Max (XRING O3)."}
+    ]
+    while True:
+        try:
+            q = input("\033[1;34mYou > \033[0m").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not q:
+            continue
+        if q in ("/quit", "/exit", "exit", "quit"):
+            break
+        if q == "/clear":
+            history = history[:1]
+            print("\033[90m[context cleared]\033[0m\n")
+            continue
+        history.append({"role": "user", "content": q})
+        print("\033[1;32mO3 AI > \033[0m", end="", flush=True)
+        try:
+            ans = stream_chat(model, history)
+            history.append({"role": "assistant", "content": ans})
+        except Exception as e:
+            print(f"\n\033[1;31mError: {e}\033[0m\n")
+            history.pop()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Run a hyprctl command as the desktop user against the running session. usage: o3_hyprctl.sh <args...>
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+RUN=/run/user/1000
+SIG=$(ls "$RUN"/hypr/ 2>/dev/null | grep -v '\.' | head -1)
+WL=$(ls "$RUN" 2>/dev/null | grep '^wayland-' | head -1)
+[ -n "$SIG" ] || { echo "no Hyprland instance"; exit 1; }
+exec setpriv --reuid=1000 --regid=1000 --init-groups env -i HOME=/home/droid USER=droid LOGNAME=droid LANG=zh_CN.utf8 \
+  XDG_RUNTIME_DIR=$RUN WAYLAND_DISPLAY=$WL HYPRLAND_INSTANCE_SIGNATURE=$SIG \
+  OMARCHY_PATH=/usr/share/omarchy XDG_DATA_DIRS=/usr/share/omarchy:/usr/local/share:/usr/share \
+  PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin \
+  /usr/bin/hyprctl "$@"

@@ -1,0 +1,21 @@
+#!/bin/bash
+# o3-suspend - lock the desktop session, then suspend the tablet to RAM (kernel "mem" sleep).
+# Stands in for `systemctl suspend`, which needs logind/systemd this container does not have.
+# When the system wakes (power key), the panel backlight is re-armed (the driver leaves it dark
+# after a panel re-init, same as at session start) and the display output is switched back on.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000}
+
+# Lock first, while the display is still on. The shell (Quickshell) keeps running across suspend.
+if command -v omarchy-shell >/dev/null 2>&1; then
+  omarchy-shell lock lock >/dev/null 2>&1 || omarchy-system-lock >/dev/null 2>&1
+  sleep 1
+fi
+
+# Save the current backlight level and go to sleep. droid has NOPASSWD sudo in this image.
+sudo -n /usr/local/lib/o3-tablet/o3-do-suspend || exit $?
+
+# Resumed.
+sudo -n /usr/local/lib/o3-tablet/o3-backlight-rearm
+/usr/share/omarchy/bin/omarchy-brightness-display on >/dev/null 2>&1
+exit 0

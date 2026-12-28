@@ -1,0 +1,18 @@
+#!/bin/sh
+set -u
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export PATH=/usr/local/bin:/usr/bin:/bin
+while true; do
+  if pactl info >/dev/null 2>&1; then
+    if ! pactl list sinks short 2>/dev/null | grep -q '^[^ ]*[[:space:]]o3_mic_feed[[:space:]]'; then
+      pactl load-module module-null-sink sink_name=o3_mic_feed rate=48000 channels=2 format=s16le sink_properties=device.description=O3_Mic_Feed_Internal >/dev/null 2>&1 || true
+    fi
+    if ! pactl list sources short 2>/dev/null | grep -q '^[^ ]*[[:space:]]o3_builtin_mic[[:space:]]'; then
+      pactl load-module module-remap-source source_name=o3_builtin_mic master=o3_mic_feed.monitor channels=2 rate=48000 format=s16le source_properties='device.description="Xiaomi\ Pad\ 9\ Pro\ Max\ Built-In\ Mic"' >/dev/null 2>&1 || true
+    fi
+    pactl set-default-sink o3_aaudio_speakers >/dev/null 2>&1 || true
+    pactl set-default-source o3_builtin_mic >/dev/null 2>&1 || true
+    socat -u TCP:127.0.0.1:4715 STDOUT 2>/dev/null | pacat --playback --raw --device=o3_mic_feed --format=s16le --rate=48000 --channels=2 --latency-msec=40 2>/dev/null || true
+  fi
+  sleep 1
+done

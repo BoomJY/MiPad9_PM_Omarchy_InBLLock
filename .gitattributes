@@ -1,0 +1,26 @@
+# Keep Unix/tablet scripts and configs strictly LF so Windows git checkouts never inject CRLF.
+* text=auto
+scripts/* text eol=lf
+scripts/hypr/* text eol=lf
+scripts/plugins/*/* text eol=lf
+prebuilt/rootfs/** text eol=lf
+llm_deploy/*.sh text eol=lf
+*.sh text eol=lf
+*.lua text eol=lf
+*.qml text eol=lf
+*.desktop text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf
+
+# Binary prebuilts and assets
+prebuilt/host/** binary
+prebuilt/archives/** binary
+prebuilt/rootfs/home/droid/.local/bin/o3-gaze-detect binary
+prebuilt/rootfs/usr/local/bin/fprintd-list binary
+prebuilt/rootfs/usr/local/bin/o3-fp-verify binary
+prebuilt/rootfs/usr/local/bin/o3-pw-camera binary
+prebuilt/rootfs/usr/local/lib/o3-nopressure.so binary
+*.tar.gz binary
+*.so binary
+*.jpg binary
+*.png binary

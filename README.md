@@ -19,7 +19,7 @@
 > **🚧 本项目持续优化中（Active Development）** — 核心功能、双系统切换、硬件桥接与本地 AI 均已实机跑通；后续将持续优化切入速度（`~25–35s → ~10s` 并行拉起）、`gemmMN.elf` W4A8 打包与 NPU+SME2 混合推理。欢迎提 Issue / PR！
 
 > [!CAUTION]
-> **免责声明**：本仓库**不包含**任何厂商专有固件或闭源库（如 `libxnnl.so` / `libxnumd.so` / `.elf`）、不包含大模型权重（`.gguf` / `.bin`）、不包含 `rootfs.img`，也**不包含**任何临时 root 提权漏洞或开机持久化工具。请用户自行合法准备硬件、容器镜像与临时 root 环境，并自行承担操作风险。
+> **免责声明**：本仓库**不包含**任何厂商专有固件或闭源库（如 `libxnnl.so` / `libxnumd.so` / `.elf`）、不包含大模型权重（`.gguf` / `.bin`）、不包含预构建 `rootfs.img`，也**不包含**任何临时 root 提权漏洞或开机持久化工具。`rootfs.img` 由一键脚本在用户自己的平板上直连官方 ArchLinuxARM + Omarchy 源**现场构建**（纯净无个人数据，免下载大镜像）。请用户自行合法准备硬件与临时 root 环境，并自行承担操作风险。
 
 ---
 
@@ -47,7 +47,7 @@ flowchart LR
 | **处理器** | XRING O3 10 核（SME2 / SVE2 / i8mm / bf16）+ `Mali-G2-Ultra-NX MC16` + 4-CU NPU |
 | **系统与权限** | Android 17 (API 37)，Locked BL 下**需自行启用临时 root（KernelSU）** |
 | **内存与存储** | `MemTotal ≈ 15 GiB`（建议模型占用 `≤ 7–10 GB`）；`/data` 剩余 **`≥ 60 GB`** |
-| **容器镜像** | 需自备并置于 `/data/local/omarchy/rootfs.img`（挂载至 `/data/local/omarchy/rootfs`） |
+| **容器镜像** | 无需提前下载大镜像！直接运行一键部署脚本（或单独运行 `scripts/build-rootfs.ps1` / `scripts/build-rootfs.sh`），会在平板本机拉取官方 ArchLinuxARM 基础包（~791 MB）+ Omarchy 官方源现场构建纯净的 48 GB 稀疏 `rootfs.img`（默认账密 `droid/droid`、`root/root`）。 |
 | **网络代理（可选）** | 推荐 **FlClash `0.9.7` (ARM64)**（自带 `FlClashCore`，混合端口 `127.0.0.1:7890` / 控制 API `:9090`，固定于顶栏系统托盘）；也可自行使用 `mihomo` |
 
 ### PC 端
@@ -58,21 +58,27 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** 并解压（内含已签名的 **`OmarchySwitch.apk`** 与全套脚本）。
-2. 连接开启了临时 root 的平板并执行一键安装脚本：
+1. 前往 [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell
 # Windows (PowerShell)
 .\scripts\install.ps1
 # 指定设备序列号：
 .\scripts\install.ps1 -Serial <DEVICE_SERIAL>
+# 仅单独在平板本机构建纯净镜像（可选）：
+.\scripts\build-rootfs.ps1
 ```
 
 ```bash
 # Linux / macOS
-chmod +x scripts/install.sh
+chmod +x scripts/install.sh scripts/build-rootfs.sh
 ./scripts/install.sh [DEVICE_SERIAL]
+# 仅单独在平板本机构建纯净镜像（可选）：
+./scripts/build-rootfs.sh
 ```
+
+> **默认账号与密码**：容器内默认用户 **`droid`** / 密码 **`droid`**（`root` 密码 `root`），若在局域网/公网开启 SSH (`2222`) 请务必先执行 `passwd` 修改密码。
 
 3. **首次授权（必做，仅一次）**：切回 Android 后，打开 **`KernelSU` → `超级用户` → 找到 `Omarchy` (`com.o3lab.switcher`) → 打开开关**。
    > 若执行 `install` 时正处于 Omarchy 桌面内（Android `PackageManager` 已暂停），切回 Android 后补跑一条即可：
@@ -190,7 +196,8 @@ chmod +x scripts/install.sh
 MiPad9_PM_Omarchy_InBLLock/
 ├── README.md / README_EN.md      # 中英文主页
 ├── docs/                         # 交接手册与 11.27–11.31 实机研发摘要
-├── scripts/                      # install.ps1/sh, o3-native, o3-hypr-launch, o3-exit, quickshell 插件
+├── scripts/                      # install.ps1/sh, build-rootfs.ps1/sh, o3-native, o3-hypr-launch, o3-exit, quickshell 插件
+├── prebuilt/                     # 预编译开源桥接二进制、平板 helper 与蓝牙 Bumble venv
 ├── android_switcher/             # OmarchySwitch.apk 原生启动器源码与构建脚本
 ├── llm_deploy/                   # 多模型 start_llama_server.sh 与 HuggingFace 动态下载脚本
 ├── npu_engine/                   # 独立零 llama.cpp 4-CU NPU 引擎源码与模型转换工具

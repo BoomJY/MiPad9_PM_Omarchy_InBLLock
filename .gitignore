@@ -14,6 +14,12 @@
 *.a
 build/
 
+# Allow small open-source / self-built tablet helpers in prebuilt/
+!prebuilt/
+!prebuilt/**
+!prebuilt/**/*.so
+!prebuilt/**/*.tar.gz
+
 # Signing keys & local secrets
 *.jks
 *.keystore

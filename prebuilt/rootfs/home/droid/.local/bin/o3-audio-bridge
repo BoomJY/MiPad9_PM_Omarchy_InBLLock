@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -u
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+while true; do
+  pactl set-default-sink o3_aaudio_speakers 2>/dev/null || true
+  parec --device o3_aaudio_speakers.monitor --raw \
+    --format=s32le --rate=48000 --channels=2 \
+    --latency-msec=20 --process-time-msec=10 2>/dev/null \
+    | socat -b 3840 -u STDIN TCP:127.0.0.1:4714,nodelay 2>/dev/null
+  sleep 1
+done

@@ -1,0 +1,107 @@
+#!/bin/bash
+# systemctl · loginctl · uwsm — stand-ins for the systemd tools the Omarchy desktop session calls
+# but that cannot exist in this container (the Android kernel has no PID namespaces, so there is
+# no systemd and no logind). Installed under those three names.
+#
+#   systemctl suspend | hibernate   -> o3-suspend (lock, then kernel "mem" sleep)
+#   systemctl reboot | poweroff     -> refused with a notification: a real reboot makes the
+#                                      tablet lose its temporary root; o3-exit returns to Android
+#   systemctl --user ...            -> no-op success, so Omarchy's unit calls do not error out
+#   loginctl lock-session           -> omarchy-system-lock
+#   loginctl suspend                -> o3-suspend
+#   uwsm stop                       -> hyprctl dispatch exit (the session's normal exit path)
+#
+# loginctl session queries synthesize the single active droid seat0 Wayland session.
+# RustDesk's root service needs this (along with a matching org.freedesktop.login1 bus shim)
+# to authorize and route Wayland input through /dev/uinput.
+name=$(basename "$0")
+
+case "$name" in
+  systemctl)
+    args=()
+    for a in "$@"; do case "$a" in --user) ;; *) args+=("$a") ;; esac; done
+    cmd=${args[0]:-}
+    case "$cmd" in
+      suspend|hibernate|hybrid-sleep|suspend-then-hibernate) exec /usr/local/bin/o3-suspend ;;
+      reboot|poweroff|halt|kexec|firmware-setup)
+        msg="重启/关机已禁用：会丢失临时 root。请用 o3-exit 回到 Android（或用主机 adb 重启）"
+        if command -v notify-send >/dev/null 2>&1; then notify-send -u critical "o3" "$msg" 2>/dev/null; fi
+        echo "$msg" >&2
+        exit 1 ;;
+      *) exit 0 ;;
+    esac ;;
+  loginctl)
+    case "${1:-}" in
+      lock-session|lock-sessions) exec /usr/bin/omarchy-system-lock ;;
+      suspend|hibernate) exec /usr/local/bin/o3-suspend ;;
+      show-session)
+        shift
+        props=()
+        sid=""
+        i=1
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            -p|--property)
+              [ $# -ge 2 ] && props+=("$2") && shift 2 || shift ;;
+            -p*)
+              props+=("${1#-p}"); shift ;;
+            --property=*)
+              props+=("${1#--property=}"); shift ;;
+            -*)
+              shift ;;
+            *)
+              sid="$1"; shift ;;
+          esac
+        done
+        if [ ${#props[@]} -eq 0 ]; then
+          cat <<'EOF'
+Id=1
+User=1000
+Name=droid
+Seat=seat0
+TTY=tty1
+Display=:0
+State=active
+Type=wayland
+Class=user
+Active=yes
+Remote=no
+LockedHint=no
+EOF
+        else
+          for p in "${props[@]}"; do
+            case "$p" in
+              Id) echo "Id=1" ;;
+              User) echo "User=1000" ;;
+              Name) echo "Name=droid" ;;
+              Seat) echo "Seat=seat0" ;;
+              TTY) echo "TTY=tty1" ;;
+              Display) echo "Display=:0" ;;
+              State) echo "State=active" ;;
+              Type) echo "Type=wayland" ;;
+              Class) echo "Class=user" ;;
+              Active) echo "Active=yes" ;;
+              Remote) echo "Remote=no" ;;
+              LockedHint) echo "LockedHint=no" ;;
+              Leader) echo "Leader=1" ;;
+            esac
+          done
+        fi
+        exit 0 ;;
+      list-sessions|"")
+        cat <<'EOF'
+SESSION  UID USER SEAT  TTY
+      1 1000 droid seat0 tty1
+
+1 sessions listed.
+EOF
+        exit 0 ;;
+      *) exit 0 ;;
+    esac ;;
+  uwsm)
+    case "${1:-}" in
+      stop) exec /usr/local/bin/hyprctl dispatch exit ;;
+      *) exit 0 ;;
+    esac ;;
+esac
+exit 0

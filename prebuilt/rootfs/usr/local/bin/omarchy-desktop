@@ -1,0 +1,60 @@
+#!/bin/bash
+set -euo pipefail
+
+LOG="/tmp/omarchy-hyprland.log"
+
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export OMARCHY_PATH="/usr/share/omarchy"
+export XDG_DATA_DIRS="/usr/share/omarchy:/usr/local/share:/usr/share"
+export PATH="$OMARCHY_PATH/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
+export OPENAI_API_KEY="local"
+export LIBGL_ALWAYS_SOFTWARE=1
+export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+export WLR_NO_HARDWARE_CURSORS=1
+export XWAYLAND_NO_GLAMOR=1
+export QML_DISK_CACHE_PATH="$HOME/.cache/qmlcache"
+
+if [ "${1:-}" = "--weston" ]; then
+  pkill -x Hyprland 2>/dev/null || true
+  pkill -x quickshell 2>/dev/null || true
+  sleep 1
+  systemctl --user start weston.socket weston.service
+  echo "Emergency fallback: switched to stock Weston."
+  exit 0
+fi
+
+echo "Starting Pure Official Omarchy v4.6.3 (Hyprland + Quickshell · XRING O3 C2+)..."
+pkill -x Hyprland 2>/dev/null || true
+pkill -x quickshell 2>/dev/null || true
+systemctl --user stop weston.service weston.socket 2>/dev/null || true
+sleep 1
+rm -f "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock"
+
+sudo systemd-run --quiet --collect \
+  -E XDG_SESSION_TYPE=wayland \
+  -E XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+  -E XDG_DATA_DIRS="/usr/share/omarchy:/usr/local/share:/usr/share" \
+  -E OMARCHY_PATH="/usr/share/omarchy" \
+  -E PATH="/usr/share/omarchy/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+  -E OPENAI_BASE_URL="http://127.0.0.1:8080/v1" \
+  -E OPENAI_API_KEY="local" \
+  -E LIBGL_ALWAYS_SOFTWARE=1 \
+  -E MESA_LOADER_DRIVER_OVERRIDE=llvmpipe \
+  -E VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  -E WLR_NO_HARDWARE_CURSORS=1 \
+  -E AQ_DRM_DEVICES=/dev/dri/card0 \
+  -E QML_DISK_CACHE_PATH="$HOME/.cache/qmlcache" \
+  --uid="$(id -u)" --gid="$(id -g)" \
+  -p PAMName=login -p TTYPath=/dev/tty1 \
+  /bin/bash -c "exec /usr/bin/start-hyprland >$LOG 2>&1" &
+
+sleep 4
+if pgrep -x Hyprland >/dev/null 2>&1; then
+  echo "SUCCESS: Full Official Omarchy v4.6.3 Desktop Suite is RUNNING!"
+else
+  echo "Hyprland failed to start; see $LOG:"
+  tail -n 30 "$LOG" 2>/dev/null || true
+  exit 1
+fi

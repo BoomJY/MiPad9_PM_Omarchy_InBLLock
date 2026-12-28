@@ -1,27 +1,76 @@
 #!/usr/bin/env bash
 # One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.0.3
-# Usage: ./install.sh [ADB_SERIAL]
+# Usage: ./scripts/install.sh [ADB_SERIAL] [--rootfs <local.img|.img.zst>] [--skip-rootfs]
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SERIAL="${1:-${ADB_SERIAL:-}}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SERIAL="${ADB_SERIAL:-}"
+ROOTFS_IMG=""
+SKIP_ROOTFS=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rootfs) ROOTFS_IMG="${2:-}"; shift 2 ;;
+    --skip-rootfs) SKIP_ROOTFS=1; shift ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) SERIAL="$1"; shift ;;
+  esac
+done
 ADB=(adb)
 [ -n "$SERIAL" ] && ADB+=(-s "$SERIAL")
 
-echo "=== [1/5] Checking ADB device & root ==="
+echo "=== [1/6] Checking ADB device & root ==="
 "${ADB[@]}" get-state >/dev/null
 "${ADB[@]}" shell "su -c 'id'" | grep -q "uid=0" || { echo "ERROR: temporary root (su) required!"; exit 1; }
 
-echo "=== [2/5] Pushing host control & LLM launcher scripts ==="
+echo "=== [2/6] Pushing host control & LLM launcher scripts ==="
 "${ADB[@]}" shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs'"
 "${ADB[@]}" push "$ROOT/scripts/o3-native" /data/local/tmp/o3-native.new
 "${ADB[@]}" push "$ROOT/llm_deploy/start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
 "${ADB[@]}" shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
 
-echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ==="
+echo "=== [3/6] Ensuring rootfs.img (auto-builds locally on tablet if missing) ==="
+if ! "${ADB[@]}" shell "su -c 'test -f /data/local/omarchy/rootfs.img'"; then
+  if [ "$SKIP_ROOTFS" = "1" ]; then
+    echo "ERROR: /data/local/omarchy/rootfs.img is missing and --skip-rootfs was given." >&2
+    echo "Run ./scripts/build-rootfs.sh to build it locally on the tablet, or pass --rootfs <local.img>." >&2
+    exit 1
+  fi
+  if [ -z "$ROOTFS_IMG" ]; then
+    for c in "$ROOT/rootfs.img" "$ROOT/rootfs-clean.img"; do
+      if [ -f "$c" ]; then ROOTFS_IMG="$c"; break; fi
+    done
+  fi
+  if [ -n "$ROOTFS_IMG" ] && [ -f "$ROOTFS_IMG" ]; then
+    if [ "${ROOTFS_IMG##*.}" = "zst" ]; then
+      if ! command -v zstd >/dev/null 2>&1; then
+        echo "ERROR: zstd is required on the host to decompress $ROOTFS_IMG, or omit --rootfs to build locally." >&2
+        exit 1
+      fi
+      echo "Decompressing $ROOTFS_IMG locally and pushing to /data/local/omarchy/rootfs.img ..."
+      TMP_IMG="$(mktemp "${TMPDIR:-/tmp}/o3-rootfs.XXXXXX.img")"
+      trap 'rm -f "$TMP_IMG"' EXIT
+      zstd -d -f --sparse "$ROOTFS_IMG" -o "$TMP_IMG"
+      "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy'"
+      "${ADB[@]}" push "$TMP_IMG" /data/local/omarchy/rootfs.img
+      rm -f "$TMP_IMG"
+    else
+      echo "Pushing $ROOTFS_IMG to /data/local/omarchy/rootfs.img ..."
+      "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy'"
+      "${ADB[@]}" push "$ROOTFS_IMG" /data/local/omarchy/rootfs.img
+    fi
+    "${ADB[@]}" shell "su -c 'chmod 644 /data/local/omarchy/rootfs.img'"
+  else
+    echo "No rootfs.img found on tablet. Building a clean rootfs locally via scripts/build-rootfs.sh ..."
+    if [ -n "$SERIAL" ]; then "$ROOT/scripts/build-rootfs.sh" --serial "$SERIAL"; else "$ROOT/scripts/build-rootfs.sh"; fi
+    "${ADB[@]}" shell "su -c 'test -f /data/local/omarchy/rootfs.img'" || { echo "ERROR: on-device rootfs build did not produce /data/local/omarchy/rootfs.img. Run scripts/build-rootfs.sh manually." >&2; exit 1; }
+  fi
+fi
+"${ADB[@]}" shell "su -c '/data/local/omarchy/o3-native start'" >/dev/null || true
 "${ADB[@]}" shell "su -c 'test -d /data/local/omarchy/rootfs/home/droid'" || {
   echo "WARN: /data/local/omarchy/rootfs not mounted yet. Mount your rootfs.img via: su -c \"/data/local/omarchy/o3-native start\" and re-run."
   exit 0
 }
+
+echo "=== [4/6] Installing session, power, proxy, Hyprland & Omarchy plugins ==="
 "${ADB[@]}" push "$ROOT/scripts/o3-hypr-launch" /data/local/tmp/o3-hypr-launch
 "${ADB[@]}" push "$ROOT/scripts/o3-exit" /data/local/tmp/o3-exit
 "${ADB[@]}" push "$ROOT/scripts/o3-switch-android.desktop" /data/local/tmp/o3-switch-android.desktop
@@ -42,8 +91,35 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-shell-restart" /data/local/tmp/o3-shell-restart
 "${ADB[@]}" push "$ROOT/scripts/o3-venus.sh" /data/local/tmp/o3-venus.sh
 "${ADB[@]}" push "$ROOT/scripts/flclash" /data/local/tmp/flclash
+
+# Prebuilt host bridge binaries (optional if checkout carries prebuilt/)
+for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge; do
+  [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "/data/local/tmp/${rel##*/}"
+done
+if [ -d "$ROOT/prebuilt/rootfs" ]; then
+  "${ADB[@]}" shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs'"
+  "${ADB[@]}" push "$ROOT/prebuilt/rootfs/." /data/local/tmp/o3_prebuilt_rootfs/ >/dev/null
+fi
+if [ -f "$ROOT/prebuilt/archives/o3-bt-venv.tar.gz" ]; then
+  "${ADB[@]}" push "$ROOT/prebuilt/archives/o3-bt-venv.tar.gz" /data/local/tmp/o3-bt-venv.tar.gz >/dev/null
+fi
+
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
+  B=/data/local/omarchy
+  if [ -d /data/local/tmp/o3_prebuilt_rootfs ]; then
+    cp -a /data/local/tmp/o3_prebuilt_rootfs/. \"\$R/\"
+    chmod 755 \"\$R/home/droid/.local/bin/\"* \"\$R/usr/local/bin/\"* 2>/dev/null || true
+    chown -R 1000:982 \"\$R/home/droid/.local\" 2>/dev/null || true
+    rm -rf /data/local/tmp/o3_prebuilt_rootfs
+  fi
+  if [ -f /data/local/tmp/o3-bt-venv.tar.gz ]; then
+    if [ ! -x \"\$R/opt/o3-bt-venv/bin/python\" ]; then
+      mkdir -p \"\$R/opt\"
+      tar -xzf /data/local/tmp/o3-bt-venv.tar.gz -C \"\$R/opt\" 2>/dev/null || true
+    fi
+    rm -f /data/local/tmp/o3-bt-venv.tar.gz
+  fi
   mv /data/local/tmp/o3-hypr-launch \"\$R/usr/local/bin/o3-hypr-launch\"
   mv /data/local/tmp/o3-exit \"\$R/usr/local/bin/o3-exit\"
   mv /data/local/tmp/o3-drm-session \"\$R/usr/local/bin/o3-drm-session\"
@@ -80,16 +156,19 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
   touch /data/local/omarchy/logs/o3-exit.log
   chown system:982 /data/local/omarchy/logs/o3-exit.log
   chmod 666 /data/local/omarchy/logs/o3-exit.log
-  if command -v pacman >/dev/null 2>&1; then chroot \"\$R\" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true; fi
-  for _bin in o3_cam_bridge; do
-    if [ -f \"/data/local/tmp/\$_bin\" ]; then mkdir -p /data/local/omarchy/camera; mv \"/data/local/tmp/\$_bin\" \"/data/local/omarchy/camera/\$_bin\"; chmod 755 \"/data/local/omarchy/camera/\$_bin\"; fi
+  chroot \"\$R\" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
+  for _bin in o3_aidl_audio_sink o3_aidl_audio_source o3_aidl_bt_bridge o3_cam_bridge o3_aidl_fp_bridge o3_sensor_bridge; do
+    case \"\$_bin\" in
+      o3_aidl_audio_sink|o3_aidl_audio_source) d=\"\$B/audio\" ;;
+      o3_aidl_bt_bridge) d=\"\$B/bluetooth\" ;;
+      o3_cam_bridge) d=\"\$B/camera\" ;;
+      o3_aidl_fp_bridge) d=\"\$B/fingerprint\" ;;
+      o3_sensor_bridge) d=\"\$B/sensors\" ;;
+    esac
+    if [ -f \"/data/local/tmp/\$_bin\" ]; then mkdir -p \"\$d\"; mv \"/data/local/tmp/\$_bin\" \"\$d/\$_bin\"; chmod 755 \"\$d/\$_bin\"; fi
   done
-  if [ -f /data/local/tmp/o3_sensor_bridge ]; then mkdir -p /data/local/omarchy/sensors; mv /data/local/tmp/o3_sensor_bridge /data/local/omarchy/sensors/o3_sensor_bridge; chmod 755 /data/local/omarchy/sensors/o3_sensor_bridge; fi
-  if [ -f /data/local/tmp/o3-gaze-detect ]; then mv /data/local/tmp/o3-gaze-detect \"\$R/home/droid/.local/bin/o3-gaze-detect\"; chmod 755 \"\$R/home/droid/.local/bin/o3-gaze-detect\"; chown 1000:982 \"\$R/home/droid/.local/bin/o3-gaze-detect\"; fi
-  if [ -f /data/local/tmp/o3-pw-camera ]; then mv /data/local/tmp/o3-pw-camera \"\$R/usr/local/bin/o3-pw-camera\"; chmod 755 \"\$R/usr/local/bin/o3-pw-camera\"; fi
-  if [ -f /data/local/tmp/haarcascade_frontalface_default.xml ]; then mkdir -p \"\$R/home/droid/.local/share/o3-gaze\"; mv /data/local/tmp/haarcascade_frontalface_default.xml \"\$R/home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml\"; chown -R 1000:982 \"\$R/home/droid/.local/share/o3-gaze\"; fi
-  if [ -f /data/local/tmp/haarcascade_eye.xml ]; then mkdir -p \"\$R/home/droid/.local/share/o3-gaze\"; mv /data/local/tmp/haarcascade_eye.xml \"\$R/home/droid/.local/share/o3-gaze/haarcascade_eye.xml\"; chown -R 1000:982 \"\$R/home/droid/.local/share/o3-gaze\"; fi
 '"
+
 for p in o3.android o3.camera; do
   "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
   "${ADB[@]}" push "$ROOT/scripts/plugins/$p/manifest.json" "/data/local/tmp/${p}_manifest.json"
@@ -97,25 +176,26 @@ for p in o3.android o3.camera; do
   "${ADB[@]}" shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 done
 "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
-for h in looknfeel.lua input.lua autostart.lua bindings.lua; do
+for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
+  [ -f "$ROOT/scripts/hypr/$h" ] || continue
   "${ADB[@]}" push "$ROOT/scripts/hypr/$h" "/data/local/tmp/o3_hypr_$h"
-  "${ADB[@]}" shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f \"\$DST\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_hypr_$h \"\$DST\"; chown system:system \"\$DST\"; chmod 644 \"\$DST\"'"
+  "${ADB[@]}" shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f \"\$DST\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_hypr_$h \"\$DST\"; chown system:982 \"\$DST\"; chmod 644 \"\$DST\"'"
 done
 
-echo "=== [4/5] Patching shell.json (o3.android, FlClash tray pin, remove o3.proxy) ==="
+echo "=== [5/6] Patching shell.json (o3.android, remove o3.proxy) ==="
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
   CFG=\"\$R/home/droid/.config/omarchy/shell.json\"
   if [ -f \"\$CFG\" ]; then
     cp -a \"\$CFG\" \"\${CFG}.bak-release\" 2>/dev/null || true
-    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; r=[x for x in r if x.get(\\\"id\\\")!=\\\"o3.proxy\\\"]; any(x.get(\\\"id\\\")==\\\"o3.android\\\" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)), {\\\"id\\\":\\\"o3.android\\\"}); d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; [x.setdefault(\\\"pinned\\\",[]).append(\\\"FlClash\\\") if x.get(\\\"id\\\")==\\\"omarchy.tray\\\" and \\\"FlClash\\\" not in x.get(\\\"pinned\\\",[]) else None for x in r]; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
+    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; r=[x for x in r if x.get(\\\"id\\\")!=\\\"o3.proxy\\\"]; any(x.get(\\\"id\\\")==\\\"o3.android\\\" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)), {\\\"id\\\":\\\"o3.android\\\"}); d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
     chown system:982 \"\$CFG\"
     chmod 600 \"\$CFG\"
   fi
   chroot \"\$R\" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
 '"
 
-echo "=== [5/5] Installing OmarchySwitch.apk (if Android is active) ==="
+echo "=== [6/6] Installing OmarchySwitch.apk (if Android is active) ==="
 if [ -f "$ROOT/OmarchySwitch.apk" ]; then
   "${ADB[@]}" push "$ROOT/OmarchySwitch.apk" /data/local/tmp/OmarchySwitch.apk
   if "${ADB[@]}" shell "pm install -r /data/local/tmp/OmarchySwitch.apk" 2>&1 | grep -q "Success"; then
@@ -124,7 +204,10 @@ if [ -f "$ROOT/OmarchySwitch.apk" ]; then
     echo "NOTE: Omarchy desktop is likely active (Android PackageManager paused)."
     echo "Switch back to Android first, then run: adb shell \"pm install -r /data/local/tmp/OmarchySwitch.apk\""
   fi
+else
+  echo "OmarchySwitch.apk not found in release folder; download it from Releases and place next to scripts/."
 fi
 
 echo "=== DONE! ==="
+echo "Default login inside Omarchy: droid / droid (root: root)"
 echo "Next: download models with: python llm_deploy/deploy_models.py --models qwen35-4b-q4 --push"

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+PORT="${1:-8080}"
+while true; do
+  GW="$(ip route | awk '/^default/{print $3; exit}')"
+  if [[ -n "$GW" ]]; then
+    echo "o3-host-llm-bridge: forwarding 127.0.0.1:${PORT} -> ${GW}:${PORT}"
+    exec socat "TCP-LISTEN:${PORT},bind=127.0.0.1,reuseaddr,fork" "TCP:${GW}:${PORT}"
+  fi
+  sleep 2
+done

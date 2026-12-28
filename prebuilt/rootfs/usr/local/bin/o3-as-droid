@@ -1,0 +1,16 @@
+#!/bin/bash
+# Run a command as the desktop user (uid 1000) with the live session's Wayland/Hyprland environment.
+# usage: o3-as-droid <command...>        (e.g. o3-as-droid setsid -f alacritty)
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+RUN=/run/user/1000
+SIG=$(ls "$RUN"/hypr/ 2>/dev/null | grep -v '\.' | head -1)
+WL=$(ls "$RUN" 2>/dev/null | grep '^wayland-' | head -1)
+[ -n "$SIG" ] && [ -n "$WL" ] || { echo "no running Hyprland session"; exit 1; }
+exec setpriv --reuid=1000 --regid=1000 --init-groups env -i HOME=/home/droid USER=droid LOGNAME=droid SHELL=/bin/bash \
+  LANG=zh_CN.utf8 TERM=xterm-256color XDG_RUNTIME_DIR=$RUN WAYLAND_DISPLAY=$WL HYPRLAND_INSTANCE_SIGNATURE=$SIG \
+  XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=Hyprland XDG_CURRENT_DESKTOP=Hyprland DESKTOP_SESSION=Hyprland \
+  OMARCHY_PATH=/usr/share/omarchy XDG_DATA_DIRS=/usr/share/omarchy:/usr/local/share:/usr/share \
+  PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin \
+  VTEST_SOCKET_NAME=/run/venus/vtest.sock VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json \
+  GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink VN_PERF=no_cmd_batching,no_async_present ZINK_DEBUG=norp \
+  "$@"

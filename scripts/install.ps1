@@ -1,6 +1,10 @@
 # One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.3
-# Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>]
-param([string]$Serial = $env:ADB_SERIAL)
+# Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>] [-Rootfs <local.img|.img.zst>] [-SkipRootfs]
+param(
+  [string]$Serial = $env:ADB_SERIAL,
+  [string]$Rootfs = "",
+  [switch]$SkipRootfs
+)
 $ErrorActionPreference = "Stop"
 
 $ROOT = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -13,23 +17,72 @@ function Invoke-Adb {
   if ($LASTEXITCODE -ne 0) { throw "adb failed: $($Rest -join ' ')" }
 }
 
-Write-Host "=== [1/5] Checking ADB device & root ===" -ForegroundColor Cyan
+Write-Host "=== [1/6] Checking ADB device & root ===" -ForegroundColor Cyan
 Invoke-Adb get-state | Out-Null
 $idOut = (& adb @ADB_ARGS shell "su -c 'id'") -join ""
 if ($idOut -notmatch "uid=0") { throw "Temporary root (su) required! Activate KernelSU first." }
 
-Write-Host "=== [2/5] Pushing host control & LLM launcher scripts ===" -ForegroundColor Cyan
+Write-Host "=== [2/6] Pushing host control & LLM launcher scripts ===" -ForegroundColor Cyan
 Invoke-Adb shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs'"
 Invoke-Adb push "$ROOT\scripts\o3-native" /data/local/tmp/o3-native.new
 Invoke-Adb push "$ROOT\llm_deploy\start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
 Invoke-Adb shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
 
-Write-Host "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===" -ForegroundColor Cyan
+Write-Host "=== [3/6] Ensuring rootfs.img (auto-builds locally on tablet if missing) ===" -ForegroundColor Cyan
+$hasRootfs = $false
+& adb @ADB_ARGS shell "su -c 'test -f /data/local/omarchy/rootfs.img'" | Out-Null
+if ($LASTEXITCODE -eq 0) { $hasRootfs = $true }
+if (-not $hasRootfs) {
+  if ($SkipRootfs) {
+    throw "/data/local/omarchy/rootfs.img is missing and -SkipRootfs was given. Run .\scripts\build-rootfs.ps1 to build it locally on the tablet, or pass -Rootfs <local.img>."
+  }
+  $img = $Rootfs
+  if (-not $img) {
+    $candidates = @(
+      (Join-Path $ROOT "rootfs.img"),
+      (Join-Path $ROOT "rootfs-clean.img")
+    )
+    foreach ($c in $candidates) {
+      if (Test-Path $c) { $img = $c; break }
+    }
+  }
+  if ($img -and (Test-Path $img)) {
+    if ($img.EndsWith(".zst")) {
+      $zstdCmd = Get-Command zstd -ErrorAction SilentlyContinue
+      if (-not $zstdCmd) { throw "zstd is required on PC to decompress $img, or omit -Rootfs to build locally on the tablet." }
+      Write-Host "Decompressing $img locally and pushing to /data/local/omarchy/rootfs.img ..." -ForegroundColor Yellow
+      $tmpImg = Join-Path $env:TEMP ("o3-rootfs-" + [Guid]::NewGuid().ToString("N") + ".img")
+      try {
+        & $zstdCmd.Source -d -f --sparse $img -o $tmpImg
+        if ($LASTEXITCODE -ne 0) { throw "zstd decompression failed" }
+        Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy'"
+        Invoke-Adb push $tmpImg /data/local/omarchy/rootfs.img
+      } finally {
+        Remove-Item -Force -ErrorAction SilentlyContinue $tmpImg
+      }
+    } else {
+      Write-Host "Pushing $img to /data/local/omarchy/rootfs.img ..." -ForegroundColor Yellow
+      Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy'"
+      Invoke-Adb push $img /data/local/omarchy/rootfs.img
+    }
+    Invoke-Adb shell "su -c 'chmod 644 /data/local/omarchy/rootfs.img'"
+  } else {
+    Write-Host "No rootfs.img found on tablet. Building a clean rootfs locally via scripts/build-rootfs.ps1 ..." -ForegroundColor Yellow
+    $brParams = @{}
+    if ($Serial) { $brParams['Serial'] = $Serial }
+    & (Join-Path $ROOT "scripts\build-rootfs.ps1") @brParams
+    if ($LASTEXITCODE -ne 0) { throw "Automatic rootfs build failed; run scripts/build-rootfs.ps1 manually and re-run install.ps1." }
+  }
+}
+
+& adb @ADB_ARGS shell "su -c '/data/local/omarchy/o3-native start'" | Out-Null
 & adb @ADB_ARGS shell "su -c 'test -d /data/local/omarchy/rootfs/home/droid'"
 if ($LASTEXITCODE -ne 0) {
-  Write-Warning "/data/local/omarchy/rootfs is not mounted yet. Mount your rootfs.img with: su -c '/data/local/omarchy/o3-native start' then re-run."
+  Write-Warning "/data/local/omarchy/rootfs is not mounted. Try: su -c '/data/local/omarchy/o3-native start' then re-run."
   exit 0
 }
+
+Write-Host "=== [4/6] Installing session, power, proxy, Hyprland & Omarchy plugins ===" -ForegroundColor Cyan
 Invoke-Adb push "$ROOT\scripts\o3-hypr-launch" /data/local/tmp/o3-hypr-launch
 Invoke-Adb push "$ROOT\scripts\o3-exit" /data/local/tmp/o3-exit
 Invoke-Adb push "$ROOT\scripts\o3-switch-android.desktop" /data/local/tmp/o3-switch-android.desktop
@@ -51,8 +104,44 @@ Invoke-Adb push "$ROOT\scripts\o3-shell-restart" /data/local/tmp/o3-shell-restar
 Invoke-Adb push "$ROOT\scripts\o3-venus.sh" /data/local/tmp/o3-venus.sh
 Invoke-Adb push "$ROOT\scripts\flclash" /data/local/tmp/flclash
 
+# Prebuilt bridge binaries (silently skip if not present in this checkout)
+$preHost = @(
+  @{ src = "prebuilt\host\audio\o3_aidl_audio_sink";      dst = "/data/local/tmp/o3_aidl_audio_sink" },
+  @{ src = "prebuilt\host\audio\o3_aidl_audio_source";    dst = "/data/local/tmp/o3_aidl_audio_source" },
+  @{ src = "prebuilt\host\bluetooth\o3_aidl_bt_bridge";   dst = "/data/local/tmp/o3_aidl_bt_bridge" },
+  @{ src = "prebuilt\host\camera\o3_cam_bridge";          dst = "/data/local/tmp/o3_cam_bridge" },
+  @{ src = "prebuilt\host\fingerprint\o3_aidl_fp_bridge"; dst = "/data/local/tmp/o3_aidl_fp_bridge" },
+  @{ src = "prebuilt\host\sensors\o3_sensor_bridge";      dst = "/data/local/tmp/o3_sensor_bridge" }
+)
+foreach ($item in $preHost) {
+  $p = Join-Path $ROOT $item.src
+  if (Test-Path $p) { Invoke-Adb push $p $item.dst }
+}
+if (Test-Path (Join-Path $ROOT "prebuilt\rootfs")) {
+  Invoke-Adb shell "su -c 'rm -rf /data/local/tmp/o3_prebuilt_rootfs && mkdir -p /data/local/tmp/o3_prebuilt_rootfs'"
+  & adb @ADB_ARGS push (Join-Path $ROOT "prebuilt\rootfs\.") /data/local/tmp/o3_prebuilt_rootfs/ | Out-Null
+}
+$btTar = Join-Path $ROOT "prebuilt\archives\o3-bt-venv.tar.gz"
+if (Test-Path $btTar) {
+  Invoke-Adb push $btTar /data/local/tmp/o3-bt-venv.tar.gz | Out-Null
+}
+
 $remoteSetup = @'
 R=/data/local/omarchy/rootfs
+B=/data/local/omarchy
+if [ -d /data/local/tmp/o3_prebuilt_rootfs ]; then
+  cp -a /data/local/tmp/o3_prebuilt_rootfs/. "$R/"
+  chmod 755 "$R/home/droid/.local/bin/"* "$R/usr/local/bin/"* 2>/dev/null || true
+  chown -R 1000:982 "$R/home/droid/.local" 2>/dev/null || true
+  rm -rf /data/local/tmp/o3_prebuilt_rootfs
+fi
+if [ -f /data/local/tmp/o3-bt-venv.tar.gz ]; then
+  if [ ! -x "$R/opt/o3-bt-venv/bin/python" ]; then
+    mkdir -p "$R/opt"
+    tar -xzf /data/local/tmp/o3-bt-venv.tar.gz -C "$R/opt" 2>/dev/null || true
+  fi
+  rm -f /data/local/tmp/o3-bt-venv.tar.gz
+fi
 mv /data/local/tmp/o3-hypr-launch "$R/usr/local/bin/o3-hypr-launch"
 mv /data/local/tmp/o3-exit "$R/usr/local/bin/o3-exit"
 mv /data/local/tmp/o3-drm-session "$R/usr/local/bin/o3-drm-session"
@@ -93,21 +182,24 @@ chroot "$R" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
 CFG="$R/home/droid/.config/omarchy/shell.json"
 if [ -f "$CFG" ]; then
   cp -a "$CFG" "${CFG}.bak-release" 2>/dev/null || true
-  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; r=[x for x in r if x.get("id")!="o3.proxy"]; any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); d["bar"]["layout"]["right"]=r; [x.setdefault("pinned",[]).append("FlClash") if x.get("id")=="omarchy.tray" and "FlClash" not in x.get("pinned",[]) else None for x in r]; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
+  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; r=[x for x in r if x.get("id")!="o3.proxy"]; any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); d["bar"]["layout"]["right"]=r; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
   chown system:982 "$CFG"
   chmod 600 "$CFG"
 fi
 chroot "$R" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
-# Install prebuilt aarch64 bridges (gaze detector, ALS sensor, camera, PipeWire camera) & cascades if present
-for _bin in o3_cam_bridge; do
-  if [ -f "/data/local/tmp/$_bin" ]; then mkdir -p /data/local/omarchy/camera; mv "/data/local/tmp/$_bin" "/data/local/omarchy/camera/$_bin"; chmod 755 "/data/local/omarchy/camera/$_bin"; fi
+
+# Host-side prebuilt bridge binaries
+mkdir -p "$B/audio" "$B/bluetooth" "$B/camera" "$B/fingerprint" "$B/sensors"
+for pair in \
+  "o3_aidl_audio_sink:$B/audio/o3_aidl_audio_sink" \
+  "o3_aidl_audio_source:$B/audio/o3_aidl_audio_source" \
+  "o3_aidl_bt_bridge:$B/bluetooth/o3_aidl_bt_bridge" \
+  "o3_cam_bridge:$B/camera/o3_cam_bridge" \
+  "o3_aidl_fp_bridge:$B/fingerprint/o3_aidl_fp_bridge" \
+  "o3_sensor_bridge:$B/sensors/o3_sensor_bridge"; do
+  src="/data/local/tmp/${pair%%:*}"; dst="${pair#*:}"
+  [ -f "$src" ] && mv "$src" "$dst" && chmod 755 "$dst"
 done
-if [ -f /data/local/tmp/o3_sensor_bridge ]; then mkdir -p /data/local/omarchy/sensors; mv /data/local/tmp/o3_sensor_bridge /data/local/omarchy/sensors/o3_sensor_bridge; chmod 755 /data/local/omarchy/sensors/o3_sensor_bridge; fi
-if [ -f /data/local/tmp/o3-gaze-detect ]; then mv /data/local/tmp/o3-gaze-detect "$R/home/droid/.local/bin/o3-gaze-detect"; chmod 755 "$R/home/droid/.local/bin/o3-gaze-detect"; chown 1000:982 "$R/home/droid/.local/bin/o3-gaze-detect"; fi
-if [ -f /data/local/tmp/o3-pw-camera ]; then mv /data/local/tmp/o3-pw-camera "$R/usr/local/bin/o3-pw-camera"; chmod 755 "$R/usr/local/bin/o3-pw-camera"; fi
-if [ -f /data/local/tmp/haarcascade_frontalface_default.xml ]; then mkdir -p "$R/home/droid/.local/share/o3-gaze"; mv /data/local/tmp/haarcascade_frontalface_default.xml "$R/home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml"; chown -R 1000:982 "$R/home/droid/.local/share/o3-gaze"; fi
-if [ -f /data/local/tmp/haarcascade_eye.xml ]; then mkdir -p "$R/home/droid/.local/share/o3-gaze"; mv /data/local/tmp/haarcascade_eye.xml "$R/home/droid/.local/share/o3-gaze/haarcascade_eye.xml"; chown -R 1000:982 "$R/home/droid/.local/share/o3-gaze"; fi
-rm -f /data/local/tmp/_o3_setup.sh
 '@ -replace "`r`n", "`n"
 $tmpSh = "$env:TEMP\_o3_setup.sh"
 [IO.File]::WriteAllText($tmpSh, $remoteSetup, [Text.Encoding]::ASCII)
@@ -119,18 +211,20 @@ foreach ($p in @("o3.android", "o3.camera")) {
   Invoke-Adb shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 }
 Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
-foreach ($h in @("looknfeel.lua", "input.lua", "autostart.lua", "bindings.lua")) {
-  Invoke-Adb push "$ROOT\scripts\hypr\$h" "/data/local/tmp/o3_hypr_$h"
-  Invoke-Adb shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f `$DST ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_hypr_$h `$DST; chown system:system `$DST; chmod 644 `$DST'"
+foreach ($h in @("monitors.lua", "looknfeel.lua", "input.lua", "autostart.lua", "bindings.lua")) {
+  $hp = Join-Path $ROOT "scripts\hypr\$h"
+  if (-not (Test-Path $hp)) { continue }
+  Invoke-Adb push $hp "/data/local/tmp/o3_hypr_$h"
+  Invoke-Adb shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f `$DST ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_hypr_$h `$DST; chown system:982 `$DST; chmod 644 `$DST'"
 }
 
-Write-Host "=== [4/5] Applying remote setup & shell.json patch ===" -ForegroundColor Cyan
+Write-Host "=== [5/6] Applying remote setup & shell.json patch ===" -ForegroundColor Cyan
 Invoke-Adb push $tmpSh /data/local/tmp/_o3_setup.sh
 Invoke-Adb shell "su -c 'sh /data/local/tmp/_o3_setup.sh'"
 Remove-Item -Force -ErrorAction SilentlyContinue $tmpSh
 
-Write-Host "=== [5/5] Installing OmarchySwitch.apk (if Android active) ===" -ForegroundColor Cyan
-$apk = "$ROOT\OmarchySwitch.apk"
+Write-Host "=== [6/6] Installing OmarchySwitch.apk (if Android active) ===" -ForegroundColor Cyan
+$apk = Join-Path $ROOT "OmarchySwitch.apk"
 if (Test-Path $apk) {
   Invoke-Adb push $apk /data/local/tmp/OmarchySwitch.apk
   $pmOut = (& adb @ADB_ARGS shell "pm install -r /data/local/tmp/OmarchySwitch.apk") -join "`n"
@@ -139,7 +233,10 @@ if (Test-Path $apk) {
   } else {
     Write-Warning "Android PackageManager is paused (Omarchy desktop may be running). Switch to Android and run: adb shell `"pm install -r /data/local/tmp/OmarchySwitch.apk`""
   }
+} else {
+  Write-Host "OmarchySwitch.apk not found in release folder; download it from the Releases page and place next to scripts/." -ForegroundColor Yellow
 }
 
 Write-Host "=== DONE! ===" -ForegroundColor Green
+Write-Host "Default login inside Omarchy: droid / droid (root: root)"
 Write-Host "Next: python llm_deploy\deploy_models.py --models qwen35-4b-q4 --push"

@@ -19,7 +19,7 @@
 > **🚧 Active Optimization in Progress** — Core desktop, hardware bridges, bidirectional one-click OS switching, and local LLM/NPU engines are hardware-verified. Ongoing work targets faster Android→Omarchy startup (`~25–35s → ~10s`), `gemmMN.elf` W4A8 packing, and hybrid NPU Prefill + SME2 Decode.
 
 > [!CAUTION]
-> **Disclaimer**: This repository contains **NO** vendor proprietary firmware/libraries (`libxnnl.so`, `libxnumd.so`, `.elf`), **NO** model weights (`.gguf`, `.bin`), **NO** `rootfs.img`, and **NO** root exploits or boot persistence tools. Users must supply their own device, OS image, and temporary root environment at their own risk.
+> **Disclaimer**: This repository contains **NO** vendor proprietary firmware/libraries (`libxnnl.so`, `libxnumd.so`, `.elf`), **NO** model weights (`.gguf`, `.bin`), **NO** prebuilt `rootfs.img`, and **NO** root exploits or boot persistence tools. Instead, the installer builds a clean, sanitized `rootfs.img` **locally on the user's own tablet** straight from official ArchLinuxARM + Omarchy mirrors (no huge image download required). Users must supply their own device and temporary root environment at their own risk.
 
 ---
 
@@ -44,7 +44,7 @@ flowchart LR
 - **Device**: Xiaomi Pad 9 Pro Max (`yingtian` / `M367FC`), XRING O3 10-core (SME2/SVE2/i8mm/bf16) + `Mali-G2-Ultra-NX MC16` + 4-CU NPU.
 - **OS & Root**: Android 17 (API 37), locked bootloader with **user-provided temporary root (KernelSU)**.
 - **Memory & Storage**: `~15 GiB` usable LPDDR6 (safe LLM budget `7–10 GB`); `≥ 60 GB` free `/data`.
-- **Container Image**: User-provided `/data/local/omarchy/rootfs.img` (mounted at `/data/local/omarchy/rootfs`).
+- **Container Image (`/data/local/omarchy/rootfs.img`)**: No huge image download required — running `install.ps1` / `install.sh` (or `scripts/build-rootfs.ps1` / `scripts/build-rootfs.sh` standalone) pulls the official ~791 MB ArchLinuxARM base tarball and builds a clean 48 GB sparse ext4 `rootfs.img` directly on the tablet from official ArchLinuxARM + Omarchy mirrors (default login `droid/droid`, `root/root`).
 - **Proxy (Optional)**: **FlClash `0.9.7` (ARM64)** (`FlClashCore`, mixed port `127.0.0.1:7890`, API `:9090`, pinned to the top-bar system tray); legacy headless `mihomo` removed.
 
 ### On PC
@@ -55,18 +55,24 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download and extract **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** from [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) (includes pre-built `OmarchySwitch.apk`).
-2. Connect your temp-rooted tablet and run:
+1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.3.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
+2. Connect your temp-rooted tablet (Wi-Fi connected, `≥ 14 GB` free on `/data`) and run the installer. If `/data/local/omarchy/rootfs.img` is not yet present on the tablet, it automatically runs `build-rootfs` to build a clean, sanitized image directly on the tablet from official ArchLinuxARM + Omarchy mirrors (~15–35 min, zero prebuilt image download):
    ```powershell
    # Windows PowerShell
    .\scripts\install.ps1
    # Or specify serial:
    .\scripts\install.ps1 -Serial <DEVICE_SERIAL>
+   # Or build rootfs standalone on-device:
+   .\scripts\build-rootfs.ps1
    ```
    ```bash
    # Linux / macOS
-   chmod +x scripts/install.sh && ./scripts/install.sh [DEVICE_SERIAL]
+   chmod +x scripts/install.sh scripts/build-rootfs.sh
+   ./scripts/install.sh [DEVICE_SERIAL]
+   # Or build rootfs standalone on-device:
+   ./scripts/build-rootfs.sh
    ```
+   > **Default Login**: `droid / droid` (`root / root`). Please change passwords with `passwd` if you expose SSH (`2222`).
 3. **One-time KernelSU Grant (Required)**: While on Android, open **KernelSU → Superuser → enable `Omarchy` (`com.o3lab.switcher`)**.
    > If `install` ran while Omarchy was active (Android `PackageManager` paused), return to Android and run:
    > ```bash
