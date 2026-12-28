@@ -1,0 +1,98 @@
+---
+name: o3-tablet-ops
+description: Operate, configure, and troubleshoot Xiaomi Pad 9 Pro Max (XRING O3) tablet subsystems inside Omarchy — display backlight, lid cover, power profiles, audio/mic/camera/Bluetooth/sensors, Wi-Fi/NetworkManager, FlClash proxy, Hyprland/Quickshell, and /run/o3-logs diagnostics.
+---
+
+# Xiaomi Pad 9 Pro Max — Omarchy Tablet Operations Runbook
+
+Use this skill when inspecting or controlling tablet hardware, diagnosing desktop/session issues, or modifying Omarchy settings safely inside the container.
+
+---
+
+## 1. Session & Desktop Control (No `systemd`)
+
+- **Session entry**: `/usr/local/bin/o3-drm-session` runs inside `unshare -m` (private mount namespace) and launches `udevd`, `seatd`, system `dbus-daemon`, `upowerd`, `o3-powerd`, `o3-fast-charge`, `o3-bluez-shim`, `wpa_supplicant`, `NetworkManager`, `pipewire`, `pipewire-pulse`, `wireplumber`, `o3-audio-bridge`, `o3-mic-bridge`, `o3-lid-watch`, `o3-pw-camera`, and Hyprland (`o3-hypr-launch` -> `start-hyprland`).
+- **Logs**: All key logs are in `/run/o3-logs/` (`hyprland.log`, `seatd.log`, `pipewire.log`, `wireplumber.log`, `aidl-sink.log`, `aidl-source.log`, `audio-bridge.log`, `mic-bridge.log`, `bluez-shim.log`, `bt-aidl.log`, `cam-bridge.log`, `pw-camera.log`, `sensor-bridge.log`, `auto-brightness.log`, `gaze.log`, `lid-watch.log`, `idle-guard.log`, `powerd.log`, `fast-charge.log`, `o3-exit.log`, `shell-restart.log`).
+- **Restart Quickshell safely**:
+  ```bash
+  /usr/local/bin/o3-shell-restart
+  ```
+  (Never spawn raw `quickshell` without Venus env; `/usr/local/bin/o3-launch-shell` enforces a `flock` singleton lock to prevent duplicate bars.)
+- **Reload Hyprland**:
+  ```bash
+  hyprctl reload
+  hyprctl configerrors
+  ```
+- **Exit Omarchy back to Android cleanly**:
+  ```bash
+  /usr/local/bin/o3-exit
+  ```
+  Uses Hyprland 0.57+ Lua dispatcher `hyprctl dispatch 'hl.dsp.exit()'`. On exit, `o3-drm-session` and host `o3-native` reap session daemons and the private mount namespace, then restore Android `HWC`, `SurfaceFlinger`, and `zygote`.
+
+---
+
+## 2. Display, Backlight, Lid Cover & Power
+
+- **NEVER use DPMS off/on** — `xring_drm` DSI panel stays permanently dark after DPMS off.
+- **Screen blank / wake**:
+  ```bash
+  /home/droid/.local/bin/o3-screen-toggle off|on|toggle
+  ```
+  Backlight sysfs: `/sys/class/backlight/panel0-backlight/brightness` (`0..4095`).
+  Shared state files: `/tmp/o3_screen_state`, `/tmp/o3_blank_brightness`, `/tmp/o3_saved_brightness`, `/tmp/o3_screen_off_ts`, `/tmp/o3_lid_closed`, `/tmp/o3_lid_slept`.
+- **Floating keyboard lid cover (`o3-lid-watch`)**:
+  - Watches `xiaomi-hall` `SW_LID` (`disable_algo=1` direct GPIO IRQ mode).
+  - Check status: `/home/droid/.local/bin/o3-lid-watch --status` and `/run/o3-logs/lid-watch.log`.
+  - When `/tmp/o3_lid_closed` is present, `omarchy-brightness-display on` and `o3-auto-brightness` suppress lockscreen wake/relight.
+- **Keyboard backlight**:
+  ```bash
+  /usr/local/bin/o3-kbd-backlight status|set <0-100>|up|down|off|restore
+  ```
+- **Auto-brightness & Gaze (`o3-auto-brightness`, `o3-gaze-detect`)**:
+  ```bash
+  /usr/local/bin/o3-auto-brightness --status   # --enable | --disable | --once
+  ```
+- **Idle / Screensaver Guard (`o3-idle-guard`)**:
+  - Automatically holds `org.freedesktop.ScreenSaver.Inhibit` during active AI agent work, builds, downloads, or high CPU/network activity.
+  ```bash
+  /home/droid/.local/bin/o3-idle-guard --status
+  /home/droid/.local/bin/o3-idle-guard --hold 600   # manual 10-min hold
+  /home/droid/.local/bin/o3-idle-guard --release
+  ```
+- **Power Profiles (`o3-powerd` + `powerprofilesctl`)**:
+  ```bash
+  powerprofilesctl get
+  powerprofilesctl set power-saver|balanced|performance
+  ```
+- **120W Fast Charge (`o3-fast-charge`)**:
+  ```bash
+  /usr/local/bin/o3-fast-charge status
+  ```
+  Keep `mi_thermald` and hardware JEITA thermal protections intact.
+
+---
+
+## 3. Audio, Mic, Camera, Bluetooth & Fingerprint
+
+- **Speakers**: PipeWire default sink `o3_aaudio_speakers` -> `/home/droid/.local/bin/o3-audio-bridge` (`parec` -> `socat` -> host `127.0.0.1:4714` `o3_aidl_audio_sink`).
+  - Check: `pactl info` and `tail -n 20 /run/o3-logs/aidl-sink.log`.
+- **Microphone**: Host `o3_aidl_audio_source` (`127.0.0.1:4715`) -> `/home/droid/.local/bin/o3-mic-bridge` -> PipeWire `o3_builtin_mic`.
+- **Camera**: Host `o3_cam_bridge` (`/run/o3-cam/cam.sock`) -> `/usr/local/bin/o3-pw-camera` (PipeWire virtual camera; yields cleanly between `o3-gaze-detect` and apps).
+- **Bluetooth**: Host `o3_aidl_bt_bridge` (`127.0.0.1:4716`) -> `/opt/o3-bt-venv/bin/python /usr/local/bin/o3-bluez-shim` (exposes `org.bluez` on system D-Bus).
+- **Fingerprint**: Host `o3_aidl_fp_bridge` (`/run/o3-fp/fp.sock`) -> `/usr/local/bin/o3-fp-verify` (wired into `/etc/pam.d/omarchy-lock-fingerprint`).
+
+---
+
+## 4. Networking & Proxy
+
+- **Wi-Fi**: Managed by chroot `NetworkManager` + `/usr/bin/wpa_supplicant` (`nmcli general status`, `nmcli dev status`).
+- **Android `netd` routing quirk**: Android sets up per-interface routing tables; `/etc/NetworkManager/dispatcher.d/99-o3-android-route` ensures `ip rule pref 9000 lookup main` and a default route on `wlan0` in `main`. If `wlan0` has an IP but no internet, check `ip rule show` and `ip route show`.
+- **Proxy**: `FlClash` runs locally (`127.0.0.1:7890`, controller `:9090`); check with `/usr/local/bin/flclash` or `ss -tnlp | grep 7890`.
+
+---
+
+## 5. Theme & Omarchy Shell Notes
+
+- Custom themes live in `~/.config/omarchy/themes/<name>/`; apply via `OMARCHY_PATH=/usr/share/omarchy omarchy-theme-set <name>`.
+- Custom Quickshell bar/lock plugins live in `~/.config/omarchy/plugins/`.
+- If modifying lockscreen QML (`Service.qml` / `LockView.qml`), keep `/usr/local/bin/o3-patch-omarchy`'s tablet patches (`idleMs: 30000` and press-only wake without hover bounce).

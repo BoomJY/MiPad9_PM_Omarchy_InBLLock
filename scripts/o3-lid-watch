@@ -34,9 +34,14 @@ INPUT_EVENT = struct.Struct("llHHi")
 BACKLIGHT_BRIGHTNESS = "/sys/class/backlight/panel0-backlight/brightness"
 HALL_SYSFS_CLASS = "/sys/class/hall/xiaomi_hall"
 SCREEN_STATE_FILE = "/tmp/o3_screen_state"
+OFF_TS_FILE = "/tmp/o3_screen_off_ts"
 LID_SLEPT_FLAG = "/tmp/o3_lid_slept"
+LID_CLOSED_FLAG = "/tmp/o3_lid_closed"
 DEBOUNCE_S = 0.25
 REOPEN_INTERVAL_S = 2.0
+LID_GUARD_FAST_S = 0.4
+LID_GUARD_SLOW_S = 2.0
+LID_GUARD_BURST_S = 4.0
 
 
 def log(msg):
@@ -101,6 +106,46 @@ def screen_is_on():
     if state == "on":
         return True
     return True
+
+
+def lid_closed_flag_set():
+    return os.path.exists(LID_CLOSED_FLAG)
+
+
+def set_lid_closed_flag(closed):
+    if closed:
+        try:
+            with open(LID_CLOSED_FLAG, "w", encoding="utf-8") as fh:
+                fh.write("1\n")
+            os.chmod(LID_CLOSED_FLAG, 0o644)
+        except OSError as exc:
+            log("failed to write %s: %s" % (LID_CLOSED_FLAG, exc))
+    else:
+        try:
+            os.unlink(LID_CLOSED_FLAG)
+        except OSError:
+            pass
+
+
+def force_blank_backlight():
+    """Directly blank panel backlight when anything bounces it on under a closed lid."""
+    try:
+        with open(SCREEN_STATE_FILE, "w", encoding="utf-8") as fh:
+            fh.write("off\n")
+        os.chmod(SCREEN_STATE_FILE, 0o666)
+    except OSError:
+        pass
+    try:
+        with open(OFF_TS_FILE, "w", encoding="utf-8") as fh:
+            fh.write("%d\n" % int(time.time()))
+        os.chmod(OFF_TS_FILE, 0o666)
+    except OSError:
+        pass
+    try:
+        with open(BACKLIGHT_BRIGHTNESS, "w", encoding="utf-8") as fh:
+            fh.write("0\n")
+    except OSError as exc:
+        log("failed to force-blank %s: %s" % (BACKLIGHT_BRIGHTNESS, exc))
 
 
 def lid_slept_flag_set():
@@ -184,6 +229,7 @@ class LidWatcher:
         self.stable_lid = False
         self.pending_lid = None
         self.pending_since = 0.0
+        self.lid_guard_until = 0.0
         self.next_reopen = 0.0
         self.ever_opened = False
         self.missing_logged = False
@@ -251,8 +297,10 @@ class LidWatcher:
             self.ever_opened = True
             self.stable_lid = lid
             self.pending_lid = None
-            if not lid and lid_slept_flag_set():
-                clear_lid_slept_flag()
+            if not self.dry_run:
+                set_lid_closed_flag(lid)
+                if not lid and lid_slept_flag_set():
+                    clear_lid_slept_flag()
             log("watching %s initial lid_closed=%s tablet_mode=%s" % (path, lid, tablet))
         else:
             log("reopened %s lid_closed=%s tablet_mode=%s" % (path, lid, tablet))
@@ -291,9 +339,15 @@ class LidWatcher:
 
     def apply_transition(self, closed):
         if closed:
+            # Arm LID_CLOSED_FLAG immediately (before o3-screen-toggle runs) so LockView
+            # touch/key wake events and o3-auto-brightness cannot relight the panel while
+            # the magnetic cover is closing or shut.
+            if not self.dry_run:
+                set_lid_closed_flag(True)
+            self.lid_guard_until = time.monotonic() + LID_GUARD_BURST_S
             was_on = screen_is_on()
             if not was_on:
-                log("lid closed while screen already off; no action")
+                log("lid closed while screen already off; lid-closed guard armed")
                 return
             log("lid closed (transition): screen_was_on=True")
             if self.dry_run:
@@ -301,7 +355,15 @@ class LidWatcher:
                 return
             if run_toggle("off") == 0:
                 set_lid_slept_flag()
+            bl_after = read_brightness()
+            if bl_after is not None and bl_after > 0:
+                log("backlight still %d right after o3-screen-toggle off; forcing blank" % bl_after)
+                force_blank_backlight()
+                set_lid_slept_flag()
         else:
+            if not self.dry_run:
+                set_lid_closed_flag(False)
+            self.lid_guard_until = 0.0
             log("lid opened (transition): lid_slept=%s screen_on=%s" % (lid_slept_flag_set(), screen_is_on()))
             if not lid_slept_flag_set():
                 log("screen was not slept by lid; leaving display unchanged")
@@ -329,6 +391,9 @@ class LidWatcher:
                 if self.hall_fd is None:
                     d2 = max(0.0, self.next_reopen - now)
                     timeout = d2 if timeout is None else min(timeout, d2)
+                if self.stable_lid and not self.dry_run:
+                    d3 = LID_GUARD_FAST_S if now < self.lid_guard_until else LID_GUARD_SLOW_S
+                    timeout = d3 if timeout is None else min(timeout, d3)
                 events = self.sel.select(timeout=timeout)
                 if not self.running:
                     break
@@ -343,7 +408,14 @@ class LidWatcher:
                     if target != self.stable_lid:
                         self.stable_lid = target
                         self.apply_transition(target)
+                elif self.stable_lid and self.pending_lid is None and not self.dry_run:
+                    bl_cur = read_brightness()
+                    if bl_cur is not None and bl_cur > 0:
+                        log("backlight bounced to %d while lid closed; forcing blank" % bl_cur)
+                        force_blank_backlight()
         finally:
+            if not self.dry_run:
+                set_lid_closed_flag(False)
             self.close_hall()
             if self.wake_r is not None:
                 try:
@@ -373,6 +445,7 @@ def print_status():
     print("tablet_mode: %s" % tablet)
     print("backlight_brightness: %s" % read_brightness())
     print("screen_state_file: %s" % read_state_file())
+    print("lid_closed_flag: %s" % lid_closed_flag_set())
     print("lid_slept_flag: %s" % lid_slept_flag_set())
     print("toggle_bin: %s (%s)" % (toggle_path(), "ok" if os.path.isfile(toggle_path()) else "missing"))
     algo_path = os.path.join(HALL_SYSFS_CLASS, "disable_algo")

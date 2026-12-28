@@ -98,7 +98,7 @@ cleanup() {
     echo 0 > /sys/class/hall/xiaomi_hall/disable_algo 2>/dev/null || true
     rm -f /run/o3-drm-session.hall-gpio
   fi
-  rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log /tmp/o3_blank_brightness /tmp/o3_screen_off_ts
+  rm -f /tmp/o3_lid_slept /tmp/o3_lid_closed /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log /tmp/o3_blank_brightness /tmp/o3_screen_off_ts
   pkill -x systemd-udevd 2>/dev/null
   rm -rf /run/wpa_supplicant /run/NetworkManager /run/o3-power
   rm -f /run/dbus/pid /run/dbus/system_bus_socket /run/seatd.sock
@@ -107,7 +107,7 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$RUN"/wayland-* "$RUN"/hypr "$RUN"/hypr.* "$RUN"/quickshell /run/seatd.sock
-rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log /tmp/o3_blank_brightness /tmp/o3_screen_off_ts
+rm -f /tmp/o3_lid_slept /tmp/o3_lid_closed /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log /tmp/o3_blank_brightness /tmp/o3_screen_off_ts
 # A Chromium that was running in the previous session is killed together with the compositor
 # and leaves Singleton{Lock,Cookie,Socket} behind; the next launch then refuses to start
 # ("another Chromium process is using this profile"). No Chromium runs this early: clear them.

@@ -41,6 +41,7 @@ BL_PATH = "/sys/class/backlight/panel0-backlight/brightness"
 MAX_BL_PATH = "/sys/class/backlight/panel0-backlight/max_brightness"
 SCREEN_STATE = "/tmp/o3_screen_state"
 LID_SLEPT = "/tmp/o3_lid_slept"
+LID_CLOSED = "/tmp/o3_lid_closed"
 GAZE_OFF_USER = os.path.expanduser("~/.config/o3/gaze.off")
 GAZE_OFF_TMP = "/tmp/o3_gaze_off"
 STATE_FILE = "/tmp/o3_auto_brightness_state.json"
@@ -328,7 +329,7 @@ class AutoBrightness:
         st = read_text(SCREEN_STATE)
         if st == "off":
             return True
-        if os.path.exists(LID_SLEPT):
+        if os.path.exists(LID_CLOSED) or os.path.exists(LID_SLEPT):
             return True
         if read_int(BL_PATH, 1) <= 0:
             return True
@@ -633,6 +634,13 @@ class AutoBrightness:
             else:
                 out_px = self.smooth_step(target_px, dt)
                 if out_px != self.expected_bl:
+                    # Re-check right before writing so a lock-screen eco ramp never
+                    # races with o3-screen-toggle/o3-lid-watch and overwrites BL=0.
+                    if self.screen_inactive():
+                        self.reset_for_offscreen()
+                        self.was_inactive = True
+                        _sleep_interrupt(0.25)
+                        continue
                     if self.dry_run:
                         self.current_out = float(out_px)
                         self.expected_bl = out_px

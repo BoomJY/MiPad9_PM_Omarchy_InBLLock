@@ -44,8 +44,29 @@ read_int() {
   esac
 }
 
+is_hypr_locked() {
+  local sig="${HYPRLAND_INSTANCE_SIGNATURE:-}" d out
+  if [ -z "$sig" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/$sig/.socket.sock" ]; then
+    for d in $(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null); do
+      if [ -S "$XDG_RUNTIME_DIR/hypr/$d/.socket.sock" ]; then
+        sig="$d"
+        break
+      fi
+    done
+  fi
+  [ -n "$sig" ] || return 1
+  out=$(HYPRLAND_INSTANCE_SIGNATURE="$sig" hyprctl locked 2>/dev/null || true)
+  case "$out" in
+    true|True|TRUE|true*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 turn_off() {
-  local cur="$1" prev
+  local cur="$1" prev already_locked=0
+  if is_hypr_locked; then
+    already_locked=1
+  fi
   echo "$cur" > "$BLANK"
   echo "$cur" > "$SAVED"
   if command -v powerprofilesctl >/dev/null 2>&1; then
@@ -56,25 +77,30 @@ turn_off() {
     powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
   fi
   # Mark the screen off before requesting the lock so any wake event triggered
-  # by the same power-key press (or lock-surface pointer enter) is suppressed.
+  # by the same power-key/lid transition (or lock-surface pointer enter) is suppressed.
   echo off > "$STATE"
   date +%s > "$OFF_TS"
   if command -v omarchy-brightness-keyboard >/dev/null 2>&1; then
     omarchy-brightness-keyboard --no-osd off >/dev/null 2>&1 || true
   fi
-  if command -v omarchy-shell >/dev/null 2>&1; then
-    if command -v timeout >/dev/null 2>&1; then
-      timeout 2s omarchy-shell -q lock lock >/dev/null 2>&1 || true
-    else
-      omarchy-shell -q lock lock >/dev/null 2>&1 || true
+  if [ "$already_locked" -eq 0 ]; then
+    if command -v omarchy-shell >/dev/null 2>&1; then
+      if command -v timeout >/dev/null 2>&1; then
+        timeout 2s omarchy-shell -q lock lock >/dev/null 2>&1 || true
+      else
+        omarchy-shell -q lock lock >/dev/null 2>&1 || true
+      fi
     fi
+    # Wait for the lock surface to map, then blank last so nothing relights it.
+    sleep 0.25
   fi
-  # Wait for the lock surface to map, then blank last so nothing relights it.
-  sleep 0.25
   echo 0 > "$BL" 2>/dev/null || true
   echo off > "$STATE"
   date +%s > "$OFF_TS"
-  log "off mode=$MODE brightness=$cur"
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    omarchy-shell -q battery screen off >/dev/null 2>&1 &
+  fi
+  log "off mode=$MODE brightness=$cur locked=$already_locked"
 }
 
 turn_on() {
@@ -111,6 +137,10 @@ case "$MODE" in
       turn_off "$cur"
     else
       echo off > "$STATE"
+      date +%s > "$OFF_TS"
+      if command -v omarchy-brightness-keyboard >/dev/null 2>&1; then
+        omarchy-brightness-keyboard --no-osd off >/dev/null 2>&1 || true
+      fi
       log "off (already off)"
     fi
     ;;

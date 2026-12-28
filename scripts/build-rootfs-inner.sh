@@ -346,6 +346,19 @@ if [ -d "$SCRIPTS_DIR" ]; then
     install -m 755 "$SCRIPTS_DIR/$f" "/home/droid/.local/bin/$f"
     sed -i 's/\r$//' "/home/droid/.local/bin/$f"
   done
+  # Built-in AI global AGENTS.md and default skills (OpenCode & vendor-neutral ~/.agents/skills)
+  if [ -f "$SCRIPTS_DIR/ai/AGENTS.md" ]; then
+    mkdir -p /home/droid/.config/opencode
+    install -m 644 "$SCRIPTS_DIR/ai/AGENTS.md" /home/droid/.config/opencode/AGENTS.md
+    sed -i 's/\r$//' /home/droid/.config/opencode/AGENTS.md
+  fi
+  for sk in o3-gpu-compute o3-tablet-ops; do
+    if [ -f "$SCRIPTS_DIR/ai/skills/$sk/SKILL.md" ]; then
+      mkdir -p "/home/droid/.agents/skills/$sk"
+      install -m 644 "$SCRIPTS_DIR/ai/skills/$sk/SKILL.md" "/home/droid/.agents/skills/$sk/SKILL.md"
+      sed -i 's/\r$//' "/home/droid/.agents/skills/$sk/SKILL.md"
+    fi
+  done
 fi
 
 cat > /home/droid/.config/environment.d/60-o3-llm.conf <<'EOF'

@@ -217,6 +217,18 @@ foreach ($h in @("monitors.lua", "looknfeel.lua", "input.lua", "autostart.lua", 
   Invoke-Adb push $hp "/data/local/tmp/o3_hypr_$h"
   Invoke-Adb shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f `$DST ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_hypr_$h `$DST; chown system:982 `$DST; chmod 644 `$DST'"
 }
+# Built-in AI global AGENTS.md and default skills (OpenCode & ~/.agents/skills)
+$aiAgents = Join-Path $ROOT "scripts\ai\AGENTS.md"
+if (Test-Path $aiAgents) {
+  Invoke-Adb push $aiAgents /data/local/tmp/o3_AGENTS.md
+  Invoke-Adb shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p `$DIR; DST=`$DIR/AGENTS.md; [ -f `$DST ] && [ ! -f `$DST.bak-release ] && cp -p `$DST `$DST.bak-release || true; mv /data/local/tmp/o3_AGENTS.md `$DST; chown -R system:982 `$DIR; chmod 644 `$DST'"
+}
+foreach ($sk in @("o3-gpu-compute", "o3-tablet-ops")) {
+  $skFile = Join-Path $ROOT "scripts\ai\skills\$sk\SKILL.md"
+  if (-not (Test-Path $skFile)) { continue }
+  Invoke-Adb push $skFile "/data/local/tmp/o3_skill_${sk}.md"
+  Invoke-Adb shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.agents/skills/$sk; mkdir -p `$DIR; mv /data/local/tmp/o3_skill_${sk}.md `$DIR/SKILL.md; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.agents; chmod 644 `$DIR/SKILL.md'"
+}
 
 Write-Host "=== [5/6] Applying remote setup & shell.json patch ===" -ForegroundColor Cyan
 Invoke-Adb push $tmpSh /data/local/tmp/_o3_setup.sh

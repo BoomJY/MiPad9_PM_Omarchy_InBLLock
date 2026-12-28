@@ -40,6 +40,7 @@ SAVED=/tmp/o3_saved_brightness
 SAVED_PROF=/tmp/o3_saved_power_profile
 STATE=/tmp/o3_screen_state
 OFF_TS=/tmp/o3_screen_off_ts
+LID_CLOSED=/tmp/o3_lid_closed
 LOCK=/tmp/o3_screen_toggle.lock
 
 read_int() {
@@ -81,15 +82,21 @@ if [[ $step == "off" ]]; then
 fi
 
 # step == "on"
-command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q battery screen on >/dev/null 2>&1 &
+if [[ -f $LID_CLOSED ]]; then
+  # Floating keyboard cover is physically closed: suppress stray lockscreen
+  # touch/key/hover wake requests so the panel never relights under the lid.
+  exit 0
+fi
 
 state=$(cat "$STATE" 2>/dev/null || echo on)
 off_ts=$(read_int "$OFF_TS")
-if [[ $state == "off" && $off_ts -gt 0 && $now -ge $off_ts && $((now - off_ts)) -lt 1 ]]; then
-  # A wake request triggered by the same power-key/lock transition that just
+if [[ $state == "off" && $off_ts -gt 0 && $now -ge $off_ts && $((now - off_ts)) -lt 2 ]]; then
+  # A wake request triggered by the same power-key/lock/lid transition that just
   # blanked the screen: keep the screen off instead of bouncing back on.
   exit 0
 fi
+
+command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q battery screen on >/dev/null 2>&1 &
 
 if [[ $cur -le 0 ]]; then
   val=$(read_int "$BLANK")

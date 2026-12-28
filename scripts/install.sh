@@ -181,6 +181,16 @@ for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
   "${ADB[@]}" push "$ROOT/scripts/hypr/$h" "/data/local/tmp/o3_hypr_$h"
   "${ADB[@]}" shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f \"\$DST\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_hypr_$h \"\$DST\"; chown system:982 \"\$DST\"; chmod 644 \"\$DST\"'"
 done
+# Built-in AI global AGENTS.md and default skills (OpenCode & ~/.agents/skills)
+if [ -f "$ROOT/scripts/ai/AGENTS.md" ]; then
+  "${ADB[@]}" push "$ROOT/scripts/ai/AGENTS.md" /data/local/tmp/o3_AGENTS.md
+  "${ADB[@]}" shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.config/opencode; mkdir -p \"\$DIR\"; DST=\"\$DIR/AGENTS.md\"; [ -f \"\$DST\" ] && [ ! -f \"\$DST.bak-release\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_AGENTS.md \"\$DST\"; chown -R system:982 \"\$DIR\"; chmod 644 \"\$DST\"'"
+fi
+for sk in o3-gpu-compute o3-tablet-ops; do
+  [ -f "$ROOT/scripts/ai/skills/$sk/SKILL.md" ] || continue
+  "${ADB[@]}" push "$ROOT/scripts/ai/skills/$sk/SKILL.md" "/data/local/tmp/o3_skill_${sk}.md"
+  "${ADB[@]}" shell "su -c 'DIR=/data/local/omarchy/rootfs/home/droid/.agents/skills/$sk; mkdir -p \"\$DIR\"; mv /data/local/tmp/o3_skill_${sk}.md \"\$DIR/SKILL.md\"; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.agents; chmod 644 \"\$DIR/SKILL.md\"'"
+done
 
 echo "=== [5/6] Patching shell.json (o3.android, remove o3.proxy) ==="
 "${ADB[@]}" shell "su -c '
