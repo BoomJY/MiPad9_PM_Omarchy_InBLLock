@@ -30,6 +30,10 @@ LOG_GUARD_PID=
 cleanup() {
   [ -n "$SEATD_PID" ] && kill "$SEATD_PID" 2>/dev/null
   [ -n "$LOG_GUARD_PID" ] && kill "$LOG_GUARD_PID" 2>/dev/null
+  pkill -9 -x start-hyprland 2>/dev/null
+  pkill -9 -x Hyprland 2>/dev/null
+  pkill -9 -x Xwayland 2>/dev/null
+  pkill -9 -u "$SUID_" -x quickshell 2>/dev/null
   pkill -f '[o]3-lid-watch' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null

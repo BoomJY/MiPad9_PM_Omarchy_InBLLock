@@ -23,6 +23,19 @@ import sys
 ROOT = os.environ.get("O3_ROOTFS", "/")
 
 
+def atomic_write(path, text):
+    st = os.stat(path)
+    tmp = path + ".o3-new"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, st.st_mode & 0o7777)
+    try:
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
 def backup(path):
     bak = path + ".o3-orig"
     if os.path.isfile(path) and not os.path.isfile(bak):
@@ -58,8 +71,7 @@ def patch_service(path):
     src = src.replace("readonly property int idleMs: 5000",
                       "readonly property int idleMs: 30000")
     if src != orig:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(src)
+        atomic_write(path, src)
         print("o3-patch-omarchy: patched %s" % path)
     else:
         print("o3-patch-omarchy: %s already ok" % path)
@@ -89,8 +101,7 @@ def patch_lockview(path):
         src = src.replace(old, new, 1)
 
     if src != orig:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(src)
+        atomic_write(path, src)
         print("o3-patch-omarchy: patched %s" % path)
     else:
         print("o3-patch-omarchy: %s already ok" % path)
@@ -123,8 +134,7 @@ def patch_omarchy_launch_shell():
         lines.insert(1, insert)
     else:
         lines.insert(0, insert)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write("".join(lines))
+    atomic_write(path, "".join(lines))
     print("o3-patch-omarchy: patched %s" % path)
     return 0
 

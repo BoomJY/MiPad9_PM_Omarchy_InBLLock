@@ -538,7 +538,18 @@ sensor_status() {
   if [ -n "$sp" ]; then echo "sensor: running (pid $sp)"; else echo "sensor: stopped"; fi
 }
 
+session_kill() {
+  # Ensure no orphaned session process can keep holding /dev/dri/card0 when Android is restored.
+  if mounted "$R"; then
+    chroot "$R" /usr/bin/pkill -9 -x start-hyprland 2>/dev/null || true
+    chroot "$R" /usr/bin/pkill -9 -x Hyprland 2>/dev/null || true
+    chroot "$R" /usr/bin/pkill -9 -x Xwayland 2>/dev/null || true
+    chroot "$R" /usr/bin/pkill -9 -u 1000 -x quickshell 2>/dev/null || true
+  fi
+}
+
 android_graphics_start() {
+  session_kill
   fp_stop
   bt_stop
   ai_stop
