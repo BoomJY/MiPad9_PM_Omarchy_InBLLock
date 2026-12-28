@@ -1985,7 +1985,10 @@ int main(int argc, char **argv) {
 
     size_t in_fb = mode_s32 ? 8 : 4;
     size_t max_burst = (dataq.ring_bytes / (size_t)(frame_bytes > 0 ? frame_bytes : 8)) * in_fb;
-    size_t want_bytes = (size_t)buf_frames * in_fb;
+    /* Double-buffering: keep burst chunk <= 960 frames (20ms) even when HAL ring is 1920 frames (40ms)
+     * so HAL DMA always has a full 20ms cushion against PipeWire / Volume OSD jitter! */
+    size_t burst_frames = (buf_frames >= 1920) ? 960 : (size_t)buf_frames;
+    size_t want_bytes = burst_frames * in_fb;
     if (want_bytes == 0 || want_bytes > max_burst) want_bytes = max_burst;
     if (want_bytes > 16384) want_bytes = 16384;
     uint8_t *buf = (uint8_t *)malloc(want_bytes);

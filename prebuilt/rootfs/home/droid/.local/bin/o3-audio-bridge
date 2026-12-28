@@ -101,7 +101,7 @@ class AudioPipeline:
                 "--format=s32le",
                 "--rate=48000",
                 "--channels=2",
-                "--latency-msec=20",
+                "--latency-msec=60",
                 "--process-time-msec=20",
             ],
             stdin=subprocess.DEVNULL,
@@ -198,7 +198,9 @@ def main():
                     line = sub.stdout.readline()
                     if not line:
                         break
-                    if "sink-input" in line or "sink #" in line:
+                    if "sink-input" in line:
+                        need_check = True
+                    elif "sink #" in line and not pipe.alive():
                         need_check = True
             finally:
                 sel.close()
