@@ -24,8 +24,40 @@ RUN=/run/user/$SUID_
 # /run/o3-logs is bind-mounted from the host's /data/local/omarchy/logs, so these survive the session.
 SEATD_LOG=/run/o3-logs/seatd.log
 HYPR_LOG=/run/o3-logs/hyprland.log
+MY_MNT_NS=$(readlink /proc/self/ns/mnt 2>/dev/null || true)
 SEATD_PID=
 LOG_GUARD_PID=
+
+kill_session_ns_procs() {
+  [ -n "$MY_MNT_NS" ] || return 0
+  # Safety: only sweep if we truly entered a private mount namespace distinct from host/init.
+  [ -n "${O3_HOST_MNT_NS:-}" ] && [ "$MY_MNT_NS" != "$O3_HOST_MNT_NS" ] || return 0
+  _init_ns=$(readlink /proc/1/ns/mnt 2>/dev/null || true)
+  [ "$MY_MNT_NS" != "$_init_ns" ] || return 0
+  _keep=" $$ ${BASHPID:-$$} "
+  _cur=$$
+  for _step in 1 2 3 4 5 6 7 8; do
+    _pp=""
+    while read -r _k _v _; do
+      if [ "$_k" = "PPid:" ]; then _pp="$_v"; break; fi
+    done < "/proc/$_cur/status" 2>/dev/null || true
+    [ -n "$_pp" ] && [ "$_pp" -gt 1 ] 2>/dev/null || break
+    _keep="$_keep$_pp "
+    _cur=$_pp
+  done
+  for _sig in TERM KILL; do
+    _targets=""
+    for _d in /proc/[0-9]*; do
+      _p="${_d#/proc/}"
+      case "$_keep" in *" $_p "*) continue ;; esac
+      _ns=$(readlink "$_d/ns/mnt" 2>/dev/null) || continue
+      [ "$_ns" = "$MY_MNT_NS" ] && _targets="$_targets $_p"
+    done
+    [ -z "$_targets" ] && break
+    kill "-$_sig" $_targets 2>/dev/null || true
+    [ "$_sig" = "TERM" ] && sleep 0.5
+  done
+}
 
 cleanup() {
   [ -n "$SEATD_PID" ] && kill "$SEATD_PID" 2>/dev/null
@@ -41,15 +73,36 @@ cleanup() {
   pkill -f '[o]3-fast-charge' 2>/dev/null
   pkill -u "$SUID_" -x owe-render 2>/dev/null
   pkill -u "$SUID_" -x owed 2>/dev/null
+  pkill -u "$SUID_" -f '[o]3-audio-bridge' 2>/dev/null
+  pkill -u "$SUID_" -x parec 2>/dev/null
+  pkill -u "$SUID_" -f 'socat.*127\.0\.0\.1:471[45]' 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
   for d in wireplumber pipewire-pulse pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
+  # Stop session system daemons so stale processes cannot remain trapped in this dead mount ns
+  # and block the next session's pgrep guards (Wi-Fi UI, audio bridge, powerd, D-Bus).
+  pkill -x NetworkManager 2>/dev/null
+  pkill -f '^/usr/bin/wpa_supplicant' 2>/dev/null
+  pkill -f '[o]3-bluez-shim' 2>/dev/null
+  pkill -f '[o]3-powerd' 2>/dev/null
+  pkill -x upowerd 2>/dev/null
+  pkill -x polkitd 2>/dev/null
+  pkill -x udisksd 2>/dev/null
+  pkill -f '[o]marchy-drive-automount' 2>/dev/null
+  pkill -f '[f]ake-o3-logind\.py' 2>/dev/null
+  pkill -f '[r]ustdesk --service' 2>/dev/null
+  if [ -f /run/dbus/pid ]; then
+    kill "$(cat /run/dbus/pid 2>/dev/null)" 2>/dev/null || true
+  fi
+  pkill -f 'dbus-daemon --system' 2>/dev/null
   if [ -e /run/o3-drm-session.hall-gpio ]; then
     echo 0 > /sys/class/hall/xiaomi_hall/disable_algo 2>/dev/null || true
     rm -f /run/o3-drm-session.hall-gpio
   fi
   rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_saved_power_profile /tmp/o3_screen_toggle.lock /tmp/o3_screen_toggle.log /tmp/o3_blank_brightness /tmp/o3_screen_off_ts
   pkill -x systemd-udevd 2>/dev/null
-  rm -f /run/seatd.sock
+  rm -rf /run/wpa_supplicant /run/NetworkManager /run/o3-power
+  rm -f /run/dbus/pid /run/dbus/system_bus_socket /run/seatd.sock
+  kill_session_ns_procs
 }
 trap cleanup EXIT
 
@@ -61,6 +114,7 @@ rm -f /tmp/o3_lid_slept /tmp/o3_screen_state /tmp/o3_saved_brightness /tmp/o3_sa
 rm -f /home/droid/.config/chromium/SingletonLock /home/droid/.config/chromium/SingletonCookie /home/droid/.config/chromium/SingletonSocket
 rm -rf /tmp/org.chromium.Chromium.*
 mkdir -p "$RUN" /run/venus /run/udev /run/o3-logs /tmp/.X11-unix
+[ -n "$MY_MNT_NS" ] && printf '%s\n' "$MY_MNT_NS" > /run/o3-logs/session.mnt_ns 2>/dev/null || true
 chown "$SUID_:$SGID_" "$RUN"; chmod 700 "$RUN"; chmod 1777 /tmp/.X11-unix
 # Cap Hyprland's internal /run log: aquamarine DRM renderer errors can spam it until tmpfs fills
 # (165 MB observed, 100% full /run -> quickshell detailed log ENOSPC / Zink startup failures).
@@ -129,6 +183,10 @@ mkdir -p /run/dbus
 if [ ! -S /run/dbus/system_bus_socket ]; then
   rm -f /run/dbus/pid
   dbus-daemon --system --fork 2>/dev/null || true
+  for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -S /run/dbus/system_bus_socket ] && break
+    sleep 0.1
+  done
 fi
 if [ -x /usr/lib/upowerd ] && ! pgrep -x upowerd >/dev/null 2>&1; then
   nohup /usr/lib/upowerd >>/run/o3-logs/upowerd.log 2>&1 </dev/null &
@@ -155,6 +213,8 @@ if [ -x /usr/bin/NetworkManager ] && [ -x /usr/bin/wpa_supplicant ] && ! pgrep -
   ip addr flush dev wlan0 2>/dev/null || true
   ip link set wlan0 up 2>/dev/null || true
   ip rule show | grep -q 'pref 9000:.*lookup main' || ip rule add pref 9000 lookup main 2>/dev/null || true
+  mkdir -p /run/wpa_supplicant /run/NetworkManager
+  rm -rf /run/wpa_supplicant/* 2>/dev/null || true
   nohup /usr/bin/wpa_supplicant -u -s -O /run/wpa_supplicant >>/run/o3-logs/wpa_supplicant.log 2>&1 </dev/null &
   sleep 0.5
   nohup /usr/bin/NetworkManager --no-daemon >>/run/o3-logs/nm.log 2>&1 </dev/null &

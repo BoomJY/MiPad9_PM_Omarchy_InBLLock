@@ -539,13 +539,46 @@ sensor_status() {
 }
 
 session_kill() {
-  # Ensure no orphaned session process can keep holding /dev/dri/card0 when Android is restored.
+  # Ensure no orphaned session process can keep holding /dev/dri/card0 or stale private mount
+  # namespaces when Android is restored or before a fresh desktop session starts.
   if mounted "$R"; then
     chroot "$R" /usr/bin/pkill -9 -x start-hyprland 2>/dev/null || true
     chroot "$R" /usr/bin/pkill -9 -x Hyprland 2>/dev/null || true
     chroot "$R" /usr/bin/pkill -9 -x Xwayland 2>/dev/null || true
     chroot "$R" /usr/bin/pkill -9 -u 1000 -x quickshell 2>/dev/null || true
   fi
+  if [ -f "$BASE/logs/session.mnt_ns" ]; then
+    _sav_ns=""
+    read -r _sav_ns < "$BASE/logs/session.mnt_ns" 2>/dev/null || true
+    _self_ns=$(readlink /proc/self/ns/mnt 2>/dev/null || true)
+    _init_ns=$(readlink /proc/1/ns/mnt 2>/dev/null || true)
+    case "$_sav_ns" in
+      mnt:\[*\])
+        if [ "$_sav_ns" != "$_self_ns" ] && [ "$_sav_ns" != "$_init_ns" ]; then
+          for _sig in TERM KILL; do
+            _targets=""
+            for _d in /proc/[0-9]*; do
+              _p="${_d#/proc/}"
+              _ns=$(readlink "$_d/ns/mnt" 2>/dev/null) || continue
+              [ "$_ns" = "$_sav_ns" ] && _targets="$_targets $_p"
+            done
+            [ -z "$_targets" ] && break
+            kill "-$_sig" $_targets 2>/dev/null || true
+            [ "$_sig" = "TERM" ] && sleep 0.5
+          done
+        fi
+        ;;
+    esac
+    rm -f "$BASE/logs/session.mnt_ns"
+  fi
+  # Fallback for pre-fix sessions that did not record session.mnt_ns.
+  pkill -x NetworkManager 2>/dev/null || true
+  pkill -f '^/usr/bin/wpa_supplicant' 2>/dev/null || true
+  pkill -f '[o]3-audio-bridge' 2>/dev/null || true
+  pkill -f '[o]3-powerd' 2>/dev/null || true
+  pkill -f '[o]3-bluez-shim' 2>/dev/null || true
+  pkill -x upowerd 2>/dev/null || true
+  pkill -f '[f]ake-o3-logind\.py' 2>/dev/null || true
 }
 
 android_graphics_start() {
@@ -614,6 +647,8 @@ desktop_run() {
   echo $$ > "$DLOCK"
   echo "=== desktop start $(date '+%F %T') ===" >> "$DLOG"
   if ! start >> "$DLOG" 2>&1; then echo "container start failed" >> "$DLOG"; rm -f "$DLOCK"; return 1; fi
+  # Reap any stale daemons left behind by a previously crashed session before starting bridges/wifi.
+  session_kill >> "$DLOG" 2>&1
   # Keep /run roomy across long sessions (quickshell + hyprland logs; was 256m and filled)
   mount -o remount,size=512m "$R/run" 2>/dev/null || true
   gpu-start >> "$DLOG" 2>&1
@@ -628,7 +663,8 @@ desktop_run() {
   echo "ai: llama-server autostart removed; start on demand: o3-native ai-start [model] [vulkan|cpu] [threads]" >> "$DLOG"
   desktop_backlight &
   # unshare -m: the session gets a private mount namespace (its own /dev/shm tmpfs).
-  chroot "$R" /usr/bin/unshare -m /usr/local/bin/o3-drm-session >> "$DLOG" 2>&1
+  O3_HOST_MNT_NS="$(readlink /proc/self/ns/mnt 2>/dev/null || true)"
+  chroot "$R" /usr/bin/env O3_HOST_MNT_NS="$O3_HOST_MNT_NS" /usr/bin/unshare -m /usr/local/bin/o3-drm-session >> "$DLOG" 2>&1
   echo "[o3-native] session exited rc=$?" >> "$DLOG"
   android_graphics_start >> "$DLOG" 2>&1
   echo "=== desktop end $(date '+%F %T') ===" >> "$DLOG"
