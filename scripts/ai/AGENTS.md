@@ -35,18 +35,20 @@ This is **not** a standard bare-metal systemd Linux PC. Read these rules careful
    - Config files are `~/.config/hypr/*.lua`.
    - Use Lua dispatch syntax when needed (e.g., `hyprctl dispatch 'hl.dsp.exit()'`, not legacy `dispatch exit`).
    - Do **not** re-enable `/usr/lib/omarchy-hyprland-titlebars/titlebars.so.o3-disabled` if `ldd` reports a missing `libhyprgraphics.so.*` SONAME.
-7. **Restarting Quickshell / Exiting to Android**:
+7. **Restarting Quickshell / Session Daemons / Exiting to HyperOS**:
    - Never run bare `quickshell` directly; use `/usr/local/bin/o3-shell-restart` or `/usr/local/bin/o3-launch-shell` (handles Venus env and `flock` singleton guard).
-   - To exit Omarchy cleanly back to Android, run `/usr/local/bin/o3-exit` (do not `kill -9 Hyprland` directly unless `o3-exit` fails).
-8. **Restore frequency governors after benchmarks**:
-   - Never leave CPU/GPU/DDR/NPU governors pinned to `performance` — keep `mi_thermald` and normal dynamic scaling active.
+   - **Mount namespace (`suid`) rule**: When restarting `quickshell`, `o3-powerd`, or any GUI/session process from Android host root, **ALWAYS** enter Hyprland's private mount namespace first (`nsenter -t <Hyprland_PID> -m -- chroot /proc/<Hyprland_PID>/root ...`). Bare `chroot /proc/<Hyprland_PID>/root` stays in Android's `nosuid` mount namespace, causing Dock-launched Chromium (`/usr/lib/chromium/chrome-sandbox`) to fail silently!
+   - To exit Omarchy cleanly back to HyperOS, run `/usr/local/bin/o3-exit` (or double-tap the top-bar orange `mi` **HyperOS** button; do not `kill -9 Hyprland` unless `o3-exit` fails).
+8. **Audio / Dolby Atmos & Smoothness Guardrails**:
+   - `o3_aidl_audio_sink` runs on `127.0.0.1:4714` (`--ports 19:1 --s32 --frames 1920`, `NI=-16`) with native Dolby Atmos (`DAX3`, `dvle=0` via `IDms SLOT 103`) and live EQ/Dolby control on `127.0.0.1:4717` (`o3-dolby` CLI + top-bar `o3.dolby` panel). If `openOutputStream` returns `ex=-5` after a hard kill, restart `vendor.audio-hal-aidl` before restarting `o3_aidl_audio_sink`.
+   - `o3-powerd` keeps `gpufreq_core/polling_interval = 8 ms` in `balanced` and keeps `Hyprland` & `quickshell` at `NI = -8` for 120 Hz smoothness. Never leave CPU/GPU/DDR/NPU governors pinned to `performance` — keep `mi_thermald` and dynamic scaling active.
 
 ---
 
 ## 3. Quick GPU & Compute Cheat Sheet
 
 - **Verify GPU**: `vulkaninfo --summary` (expect `Virtio-GPU Venus (Mali-G2-Ultra-NX)`) and `glxinfo -B` (expect `zink`, not `llvmpipe`).
-- **Chromium / Electron**: Already configured in `~/.config/chromium-flags.conf` (`--ozone-platform=wayland`, `--use-gl=angle --use-angle=gles-egl`, `--disable-features=Vulkan`).
+- **Chromium / Electron**: Keep `--disable-gpu-compositing --disable-gpu-rasterization --disable-features=Vulkan` alongside `--ozone-platform=wayland --use-gl=angle --use-angle=gles-egl` in `~/.config/chromium-flags.conf`. Do **not** enable `--enable-zero-copy` (unsupported on Venus `vtest` without kernel GBM `dma-buf`) or GPU compositing (severe frame stutter over `vtest` + `no_cmd_batching`; WebGL/Canvas still use GPU via ANGLE). Do **not** add `--no-sandbox` as a band-aid — if Chromium refuses to open from the Dock, check `ls -l /proc/$(pidof Hyprland)/ns/mnt /proc/$(pidof quickshell)/ns/mnt` to ensure Quickshell is inside Hyprland's `suid` mount namespace.
 - **Local LLM**: Optional host `llama-server` on `http://127.0.0.1:8080/v1` (off by default to save RAM/battery; check via `o3-ai --status`). For cloud AI coding/research, prefer fast cloud APIs.
 
 ---

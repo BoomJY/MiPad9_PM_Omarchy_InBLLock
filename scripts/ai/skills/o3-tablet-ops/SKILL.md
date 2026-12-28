@@ -17,7 +17,7 @@ Use this skill when inspecting or controlling tablet hardware, diagnosing deskto
   ```bash
   /usr/local/bin/o3-shell-restart
   ```
-  (Never spawn raw `quickshell` without Venus env; `/usr/local/bin/o3-launch-shell` enforces a `flock` singleton lock to prevent duplicate bars.)
+  (Never spawn raw `quickshell` without Venus env; `/usr/local/bin/o3-launch-shell` enforces a `flock` singleton lock to prevent duplicate bars. If restarting from Android host root, **must** wrap with `nsenter -t $(pidof Hyprland) -m -- chroot ...` so Quickshell stays in Hyprland's `suid` mount namespace — otherwise Dock-launched Chromium `chrome-sandbox` fails under Android's `nosuid` `/data`!)
 - **Reload Hyprland**:
   ```bash
   hyprctl reload
@@ -74,8 +74,9 @@ Use this skill when inspecting or controlling tablet hardware, diagnosing deskto
 
 ## 3. Audio, Mic, Camera, Bluetooth & Fingerprint
 
-- **Speakers (with Dolby Atmos)**: PipeWire default sink `o3_aaudio_speakers` -> `/home/droid/.local/bin/o3-audio-bridge` (`parec` -> `socat` -> host `127.0.0.1:4714` `o3_aidl_audio_sink`, which routes through native Xiaomi/Dolby Atmos `DAX3_3.14.0.8_r1` `libswdapaidl.so` with 8-speaker `speaker_landscape` tuning and enters `dolby.STOP` + `HAL STANDBY` when idle; pass `--no-dolby` to bypass).
-  - Check: `pactl info` and `tail -n 20 /run/o3-logs/aidl-sink.log`.
+- **Speakers (with Dolby Atmos & 10-band EQ)**: PipeWire default sink `o3_aaudio_speakers` -> `/home/droid/.local/bin/o3-audio-bridge` (`parec` 60ms/20ms -> `socat -b 7680` -> host `127.0.0.1:4714` `o3_aidl_audio_sink --frames 1920`, `NI=-16`, 40ms HAL double-buffer). Routes through native Xiaomi/Dolby Atmos `DAX3_3.14.0.8_r1` (`libswdapaidl.so`, `ioHandle=1`, native `dvle=0` via `IDms SLOT 103`, `speaker_landscape` 8-speaker tuning) and enters `dolby.STOP` + `HAL STANDBY` after 5s idle.
+  - Control live via `/usr/local/bin/o3-dolby [get|preset <flat|bass|vocal|cinema|night|rock>|reset|set ...]` (`127.0.0.1:4717`) or top-bar `o3.dolby` panel.
+  - Check: `pactl info`, `o3-dolby get`, and `tail -n 20 /run/o3-logs/aidl-sink.log`. If `openOutputStream` fails with `ex=-5` after a hard kill, restart `vendor.audio-hal-aidl` first.
 - **Microphone**: Host `o3_aidl_audio_source` (`127.0.0.1:4715`) -> `/home/droid/.local/bin/o3-mic-bridge` -> PipeWire `o3_builtin_mic`.
 - **Camera**: Host `o3_cam_bridge` (`/run/o3-cam/cam.sock`) -> `/usr/local/bin/o3-pw-camera` (PipeWire virtual camera; yields cleanly between `o3-gaze-detect` and apps).
 - **Bluetooth**: Host `o3_aidl_bt_bridge` (`127.0.0.1:4716`) -> `/opt/o3-bt-venv/bin/python /usr/local/bin/o3-bluez-shim` (exposes `org.bluez` on system D-Bus).
