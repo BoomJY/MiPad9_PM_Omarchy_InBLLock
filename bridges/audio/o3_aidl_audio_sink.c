@@ -63,6 +63,7 @@ typedef binder_status_t (*fn_AParcel_writeByte)(AParcel *parcel, int8_t value);
 typedef binder_status_t (*fn_AParcel_writeBool)(AParcel *parcel, bool value);
 typedef binder_status_t (*fn_AParcel_writeFloat)(AParcel *parcel, float value);
 typedef binder_status_t (*fn_AParcel_writeString)(AParcel *parcel, const char *str, int32_t len);
+typedef binder_status_t (*fn_AParcel_writeByteArray)(AParcel *parcel, const int8_t *data, int32_t len);
 typedef binder_status_t (*fn_AParcel_writeInt32Array)(AParcel *parcel, const int32_t *data, int32_t len);
 typedef binder_status_t (*fn_AParcel_writeStrongBinder)(AParcel *parcel, AIBinder *binder);
 typedef binder_status_t (*fn_AParcel_readInt32)(const AParcel *parcel, int32_t *value);
@@ -95,6 +96,7 @@ static struct {
     fn_AParcel_writeBool wBool;
     fn_AParcel_writeFloat wFloat;
     fn_AParcel_writeString wStr;
+    fn_AParcel_writeByteArray wByteArr;
     fn_AParcel_writeInt32Array wI32Arr;
     fn_AParcel_writeStrongBinder wBinder;
     fn_AParcel_readInt32 rI32;
@@ -127,6 +129,14 @@ enum {
     TX_STREAMOUT_GET_COMMON   = 0x01,
     TX_COMMON_CLOSE           = 0x01,
     TX_COMMON_PREPARE_CLOSE   = 0x02,
+    /* Verified V4 transaction codes from /vendor/lib64/android.hardware.audio.effect-V4-ndk.so */
+    TX_EFF_FACTORY_CREATE     = 0x03,
+    TX_EFF_FACTORY_DESTROY    = 0x04,
+    TX_EFF_OPEN               = 0x01,
+    TX_EFF_CLOSE              = 0x02,
+    TX_EFF_COMMAND            = 0x04,
+    TX_EFF_GET_STATE          = 0x05,
+    TX_EFF_SET_PARAMETER      = 0x06,
 };
 
 static volatile int g_running = 1;
@@ -157,6 +167,7 @@ static int load_binder_ndk(void) {
     SYM(wBool, "AParcel_writeBool");
     SYM(wFloat, "AParcel_writeFloat");
     SYM(wStr, "AParcel_writeString");
+    SYM(wByteArr, "AParcel_writeByteArray");
     SYM(wI32Arr, "AParcel_writeInt32Array");
     SYM(wBinder, "AParcel_writeStrongBinder");
     SYM(rI32, "AParcel_readInt32");
@@ -1045,6 +1056,358 @@ static int open_output_stream(AIBinder *mod, int32_t mix_cfg_id, int64_t req_buf
     return 0;
 }
 
+/* ---- Native Xiaomi / Dolby Atmos AIDL Effect (DAX3 libswdapaidl.so) ---- */
+typedef struct {
+    AIBinder *factory;
+    AIBinder *effect;
+    FmqQueue status_q;
+    FmqQueue in_q;
+    FmqQueue out_q;
+    int active;
+    int started;
+    int err_logged;
+} DolbyEffect;
+
+static void fmq_close(FmqQueue *q) {
+    if (q->base && q->base != MAP_FAILED && q->map_len > 0) {
+        munmap(q->base, q->map_len);
+    }
+    if (q->fd >= 0) close(q->fd);
+    memset(q, 0, sizeof(*q));
+    q->fd = -1;
+}
+
+static void write_audio_config_base(AParcel *p, int32_t sr) {
+    B.wI32(p, 1); /* non-null AudioConfigBase */
+    int32_t s = parcelable_begin(p);
+    B.wI32(p, sr);
+    /* AudioChannelLayout union: tag=3 (layoutMask), val=3 (LAYOUT_STEREO) */
+    B.wI32(p, 1);
+    B.wI32(p, 3);
+    B.wI32(p, 3);
+    /* AudioFormatDescription: type=1 (PCM), pcm=4 (FLOAT_32_BIT), encoding="" */
+    B.wI32(p, 1);
+    int32_t fs = parcelable_begin(p);
+    B.wByte(p, 1);
+    B.wByte(p, 4);
+    B.wStr(p, "", 0);
+    parcelable_end(p, fs);
+    parcelable_end(p, s);
+}
+
+static void write_audio_config(AParcel *p, int32_t sr, int64_t frame_count) {
+    B.wI32(p, 1); /* non-null AudioConfig */
+    int32_t s = parcelable_begin(p);
+    write_audio_config_base(p, sr);
+    /* AudioOffloadInfo (non-null) */
+    B.wI32(p, 1);
+    int32_t os = parcelable_begin(p);
+    write_audio_config_base(p, sr);
+    B.wI32(p, 3);      /* streamType = MUSIC */
+    B.wI32(p, 0);      /* bitRatePerSecond */
+    B.wI64(p, 0);      /* durationUs */
+    B.wBool(p, false); /* hasVideo */
+    B.wBool(p, false); /* isStreaming */
+    B.wI32(p, 32);     /* bitWidth */
+    B.wI32(p, 0);      /* offloadBufferSize */
+    B.wI32(p, 1);      /* usage = MEDIA */
+    B.wByte(p, 0);     /* encapsulationMode = NONE */
+    B.wI32(p, 0);      /* contentId */
+    B.wI32(p, 0);      /* syncId */
+    parcelable_end(p, os);
+    B.wI64(p, frame_count);
+    parcelable_end(p, s);
+}
+
+static int dolby_command(DolbyEffect *d, int32_t cmd_id) {
+    if (!d->active || !d->effect) return -1;
+    AParcel *in = NULL, *out = NULL;
+    if (B.prepareTx(d->effect, &in) != 0) return -1;
+    B.wI32(in, cmd_id); /* 0=START, 1=STOP, 2=RESET */
+    binder_status_t rc = B.transact(d->effect, TX_EFF_COMMAND, &in, &out, 0);
+    if (rc != 0 || !out) return -1;
+    int ok = check_reply_status(out, cmd_id == 0 ? "dolby.START" : (cmd_id == 1 ? "dolby.STOP" : "dolby.CMD"));
+    B.delParcel(out);
+    if (ok == 0) {
+        if (cmd_id == 0) d->started = 1;
+        else if (cmd_id == 1) d->started = 0;
+    }
+    return ok;
+}
+
+static void dolby_set_params(DolbyEffect *d) {
+    if (!d->active || !d->effect) return;
+    /* 1. Parameter::deviceDescription (tag=1) = [ OUT_SPEAKER (140, "") ] -> activates speaker_landscape 8-speaker tuning */
+    AParcel *in = NULL, *out = NULL;
+    if (B.prepareTx(d->effect, &in) == 0) {
+        B.wI32(in, 1); /* Parameter non-null */
+        B.wI32(in, 1); /* union tag = 1 (deviceDescription) */
+        B.wI32(in, 1); /* vector size = 1 */
+        B.wI32(in, 1); /* AudioDeviceDescription[0] non-null */
+        int32_t s = parcelable_begin(in);
+        B.wI32(in, 140); /* AudioDeviceType::OUT_SPEAKER (V5) */
+        B.wStr(in, "", 0);
+        parcelable_end(in, s);
+        if (B.transact(d->effect, TX_EFF_SET_PARAMETER, &in, &out, 0) == 0 && out) {
+            check_reply_status(out, "dolby.setDevice(SPEAKER)");
+            B.delParcel(out);
+        }
+    }
+    /* 2. Parameter::volumeStereo (tag=5) = { 1.0f, 1.0f } */
+    in = NULL; out = NULL;
+    if (B.prepareTx(d->effect, &in) == 0) {
+        B.wI32(in, 1); /* Parameter non-null */
+        B.wI32(in, 5); /* union tag = 5 (volumeStereo) */
+        B.wI32(in, 1); /* VolumeStereo non-null */
+        int32_t s = parcelable_begin(in);
+        B.wFloat(in, 1.0f);
+        B.wFloat(in, 1.0f);
+        parcelable_end(in, s);
+        if (B.transact(d->effect, TX_EFF_SET_PARAMETER, &in, &out, 0) == 0 && out) {
+            check_reply_status(out, "dolby.setVolume(1.0)");
+            B.delParcel(out);
+        }
+    }
+}
+
+static void dolby_cleanup(DolbyEffect *d) {
+    if (d->started) dolby_command(d, 1 /* STOP */);
+    if (d->effect) {
+        AParcel *in = NULL, *out = NULL;
+        if (B.prepareTx(d->effect, &in) == 0 &&
+            B.transact(d->effect, TX_EFF_CLOSE, &in, &out, 0) == 0 && out) {
+            B.delParcel(out);
+        }
+        if (d->factory) {
+            in = NULL; out = NULL;
+            if (B.prepareTx(d->factory, &in) == 0) {
+                B.wBinder(in, d->effect);
+                if (B.transact(d->factory, TX_EFF_FACTORY_DESTROY, &in, &out, 0) == 0 && out) {
+                    B.delParcel(out);
+                }
+            }
+        }
+        B.decStrong(d->effect);
+        d->effect = NULL;
+    }
+    if (d->factory) {
+        B.decStrong(d->factory);
+        d->factory = NULL;
+    }
+    fmq_close(&d->status_q);
+    fmq_close(&d->in_q);
+    fmq_close(&d->out_q);
+    d->active = 0;
+    d->started = 0;
+}
+
+static int dolby_init(DolbyEffect *d, int32_t sr, int64_t frame_count) {
+    memset(d, 0, sizeof(*d));
+    d->status_q.fd = d->in_q.fd = d->out_q.fd = -1;
+
+    AIBinder *fac = B.checkService("android.hardware.audio.effect.IFactory/default");
+    if (!fac) {
+        fprintf(stderr, "Dolby Atmos: IFactory/default unavailable, falling back to direct PCM\n");
+        return -1;
+    }
+    AIBinder_Class *fac_cls = B.defineClass("android.hardware.audio.effect.IFactory",
+                                            dummy_onCreate, dummy_onDestroy, dummy_onTransact);
+    AIBinder_Class *eff_cls = B.defineClass("android.hardware.audio.effect.IEffect",
+                                            dummy_onCreate, dummy_onDestroy, dummy_onTransact);
+    if (!fac_cls || !eff_cls || !B.assocClass(fac, fac_cls)) {
+        B.decStrong(fac);
+        return -1;
+    }
+    d->factory = fac;
+
+    /* Create dap_sw effect: UUID 9d4921da-8225-4f29-aefa-39537a04bcaa (/odm/etc/audio_effects_config.xml) */
+    AParcel *in = NULL, *out = NULL;
+    if (B.prepareTx(fac, &in) != 0) { dolby_cleanup(d); return -1; }
+    B.wI32(in, 1); /* AudioUuid non-null */
+    int32_t us = parcelable_begin(in);
+    B.wI32(in, (int32_t)0x9d4921da);
+    B.wI32(in, (int32_t)0x8225);
+    B.wI32(in, (int32_t)0x4f29);
+    B.wI32(in, (int32_t)0xaefa);
+    const int8_t node[6] = { 0x39, 0x53, 0x7a, 0x04, (int8_t)0xbc, (int8_t)0xaa };
+    B.wByteArr(in, node, 6);
+    parcelable_end(in, us);
+
+    binder_status_t rc = B.transact(fac, TX_EFF_FACTORY_CREATE, &in, &out, 0);
+    if (rc != 0 || !out || check_reply_status(out, "IFactory.createEffect(dap_sw)") != 0) {
+        if (out) B.delParcel(out);
+        dolby_cleanup(d);
+        return -1;
+    }
+    B.rBinder(out, &d->effect);
+    B.delParcel(out);
+    if (!d->effect || !B.assocClass(d->effect, eff_cls)) {
+        fprintf(stderr, "Dolby Atmos: createEffect returned null/invalid binder\n");
+        dolby_cleanup(d);
+        return -1;
+    }
+
+    /* IEffect::open(Parameter::Common, null Parameter::Specific) */
+    int64_t fmq_frames = (frame_count >= 480) ? frame_count : 480;
+    in = NULL; out = NULL;
+    if (B.prepareTx(d->effect, &in) != 0) { dolby_cleanup(d); return -1; }
+    B.wI32(in, 1); /* Parameter::Common non-null */
+    int32_t cs = parcelable_begin(in);
+    B.wI32(in, 0);  /* session = 0 (global output mix) */
+    B.wI32(in, 1);  /* ioHandle = 1 (avoid ioHandle=13 which DapSwEffectImpl bypasses!) */
+    write_audio_config(in, sr, fmq_frames); /* input */
+    write_audio_config(in, sr, fmq_frames); /* output */
+    parcelable_end(in, cs);
+    B.wI32(in, 0); /* optional Parameter::Specific = null */
+
+    rc = B.transact(d->effect, TX_EFF_OPEN, &in, &out, 0);
+    if (rc != 0 || !out || check_reply_status(out, "IEffect.open(dap_sw)") != 0) {
+        if (out) B.delParcel(out);
+        dolby_cleanup(d);
+        return -1;
+    }
+    int32_t nn = 0, rsz = 0;
+    B.rI32(out, &nn);
+    if (!nn) { B.delParcel(out); dolby_cleanup(d); return -1; }
+    B.rI32(out, &rsz);
+    int r1 = read_mq_descriptor(out, &d->status_q, "dap_st");
+    int r2 = read_mq_descriptor(out, &d->in_q,     "dap_in");
+    int r3 = read_mq_descriptor(out, &d->out_q,    "dap_out");
+    B.delParcel(out);
+    if (r1 != 0 || r2 != 0 || r3 != 0) {
+        fprintf(stderr, "Dolby Atmos: failed to map effect FMQs (%d,%d,%d)\n", r1, r2, r3);
+        dolby_cleanup(d);
+        return -1;
+    }
+
+    d->active = 1;
+    dolby_set_params(d);
+    fprintf(stderr, "Dolby Atmos (DAX3 dap_sw): INITIALIZED (%dHz stereo f32, speaker_landscape 8-speaker tuning)\n", sr);
+    return 0;
+}
+
+/* Process interleaved stereo float32 frames through Dolby Atmos DAP FMQ; falls back to passthrough on error */
+static void dolby_process_f32(DolbyEffect *d, const float *in_f32, float *out_f32, size_t frames) {
+    if (!d->active || !d->started || frames == 0) {
+        if (in_f32 != out_f32) memcpy(out_f32, in_f32, frames * 8);
+        return;
+    }
+    size_t max_in_frames  = d->in_q.ring_bytes / 8;
+    size_t max_out_frames = d->out_q.ring_bytes / 8;
+    size_t max_chunk = (max_in_frames < max_out_frames) ? max_in_frames : max_out_frames;
+    if (max_chunk == 0) {
+        if (in_f32 != out_f32) memcpy(out_f32, in_f32, frames * 8);
+        return;
+    }
+    size_t done = 0;
+    while (done < frames) {
+        size_t chunk = frames - done;
+        if (chunk > max_chunk) chunk = max_chunk;
+        size_t nbytes = chunk * 8;
+        if (fmq_write_bytes(&d->in_q, in_f32 + done * 2, nbytes) != 0) {
+            if (!d->err_logged) {
+                fprintf(stderr, "Dolby Atmos: in_q full, passing through\n");
+                d->err_logged = 1;
+            }
+            if (in_f32 != out_f32) memcpy(out_f32 + done * 2, in_f32 + done * 2, (frames - done) * 8);
+            return;
+        }
+        /* Wake DapSwEffectImpl::process() via kEventFlagNotEmpty = 0x800 (1<<11, verified in libswdapaidl.so) */
+        fmq_wake(&d->status_q, 0x800u);
+        if (!fmq_wait_readable(&d->status_q, 50)) {
+            if (!d->err_logged) {
+                fprintf(stderr, "Dolby Atmos: status_q timeout, falling back to passthrough\n");
+                d->err_logged = 1;
+            }
+            if (in_f32 != out_f32) memcpy(out_f32 + done * 2, in_f32 + done * 2, (frames - done) * 8);
+            return;
+        }
+        uint8_t stbuf[32];
+        memset(stbuf, 0, sizeof(stbuf));
+        size_t st_sz = (d->status_q.quantum > 0 && d->status_q.quantum <= 32) ? (size_t)d->status_q.quantum : 12;
+        if (fmq_read_bytes(&d->status_q, stbuf, st_sz) != 0) {
+            if (in_f32 != out_f32) memcpy(out_f32 + done * 2, in_f32 + done * 2, (frames - done) * 8);
+            return;
+        }
+        int32_t st_code = 0, consumed = 0, produced = 0;
+        memcpy(&st_code,  stbuf + 0, 4);
+        memcpy(&consumed, stbuf + 4, 4);
+        memcpy(&produced, stbuf + 8, 4);
+        if (st_code != 0 || produced <= 0 || (size_t)produced * 4 > nbytes) {
+            if (!d->err_logged) {
+                fprintf(stderr, "Dolby Atmos: status=%d consumed=%d produced=%d (expect %zu floats)\n",
+                        st_code, consumed, produced, chunk * 2);
+                d->err_logged = 1;
+            }
+            if (produced > 0 && (size_t)produced * 4 <= d->out_q.ring_bytes) {
+                /* drain out_q so ring stays aligned */
+                float drain_tmp[2048];
+                size_t rem = (size_t)produced * 4;
+                while (rem > 0) {
+                    size_t take = rem > sizeof(drain_tmp) ? sizeof(drain_tmp) : rem;
+                    if (fmq_read_bytes(&d->out_q, drain_tmp, take) != 0) break;
+                    rem -= take;
+                }
+            }
+            if (in_f32 != out_f32) memcpy(out_f32 + done * 2, in_f32 + done * 2, (frames - done) * 8);
+            return;
+        }
+        if (fmq_read_bytes(&d->out_q, out_f32 + done * 2, (size_t)produced * 4) != 0) {
+            if (in_f32 != out_f32) memcpy(out_f32 + done * 2, in_f32 + done * 2, (frames - done) * 8);
+            return;
+        }
+        size_t got_frames = (size_t)produced / 2;
+        if (got_frames < chunk) {
+            memset(out_f32 + (done + got_frames) * 2, 0, (chunk - got_frames) * 8);
+        }
+        done += chunk;
+    }
+}
+
+static size_t write_f32_to_hal(FmqQueue *dataq, const float *f32, size_t frames, int8_t pcm_type, int32_t frame_bytes) {
+    if (pcm_type == 4 && frame_bytes == 8) {
+        size_t n = frames * 8;
+        return (fmq_write_bytes(dataq, f32, n) == 0) ? n : 0;
+    }
+    uint8_t tmp[2048 * 16];
+    size_t max_frames = sizeof(tmp) / (size_t)(frame_bytes > 0 ? frame_bytes : 8);
+    if (frames > max_frames) frames = max_frames;
+    int ch = (frame_bytes == 8 && (pcm_type == 4 || pcm_type == 2)) ? 2 :
+             (pcm_type == 1 ? frame_bytes / 2 : frame_bytes / 4);
+    if (ch < 2) ch = 2;
+
+    if (pcm_type == 2) { /* INT_32_BIT */
+        int32_t *dst = (int32_t *)tmp;
+        for (size_t i = 0; i < frames; i++) {
+            float fl = f32[i * 2];
+            float fr = f32[i * 2 + 1];
+            if (fl > 1.0f) fl = 1.0f; else if (fl < -1.0f) fl = -1.0f;
+            if (fr > 1.0f) fr = 1.0f; else if (fr < -1.0f) fr = -1.0f;
+            int32_t l = (int32_t)((double)fl * 2147483647.0);
+            int32_t r = (int32_t)((double)fr * 2147483647.0);
+            for (int c = 0; c < ch; c++) dst[i * ch + c] = (c & 1) ? r : l;
+        }
+    } else if (pcm_type == 4) { /* FLOAT_32_BIT multi-channel */
+        float *dst = (float *)tmp;
+        for (size_t i = 0; i < frames; i++) {
+            for (int c = 0; c < ch; c++) dst[i * ch + c] = f32[i * 2 + (c & 1)];
+        }
+    } else { /* INT_16_BIT */
+        int16_t *dst = (int16_t *)tmp;
+        for (size_t i = 0; i < frames; i++) {
+            float fl = f32[i * 2];
+            float fr = f32[i * 2 + 1];
+            if (fl > 1.0f) fl = 1.0f; else if (fl < -1.0f) fl = -1.0f;
+            if (fr > 1.0f) fr = 1.0f; else if (fr < -1.0f) fr = -1.0f;
+            int16_t l = (int16_t)(fl * 32767.0f);
+            int16_t r = (int16_t)(fr * 32767.0f);
+            for (int c = 0; c < ch; c++) dst[i * ch + c] = (c & 1) ? r : l;
+        }
+    }
+    size_t out_bytes = frames * (size_t)frame_bytes;
+    return (fmq_write_bytes(dataq, tmp, out_bytes) == 0) ? out_bytes : 0;
+}
+
 /* Convert stereo S16LE input to HAL stream format (V5 PcmType: 1=INT_16_BIT, 2=INT_32_BIT, 4=FLOAT_32_BIT) */
 static size_t convert_and_write_pcm(FmqQueue *dataq, const int16_t *s16, size_t frames, int8_t pcm_type, int32_t frame_bytes) {
     if (pcm_type == 1 && frame_bytes == 4) {
@@ -1107,13 +1470,15 @@ static int dump_port_configs(AIBinder *mod, int32_t target_port_id, int32_t *out
 }
 
 int main(int argc, char **argv) {
-    int mode_probe = 0, mode_test = 0, mode_s32 = 0, port = 4714;
+    int mode_probe = 0, mode_test = 0, mode_s32 = 0, mode_dolby = 1, port = 4714;
     int32_t override_mix = -1, override_spk = -1;
     int64_t opt_frames = 240; /* 5ms default low-latency quantum @ 48kHz */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--probe") == 0) mode_probe = 1;
         else if (strcmp(argv[i], "--test") == 0) mode_test = 1;
         else if (strcmp(argv[i], "--s32") == 0) mode_s32 = 1;
+        else if (strcmp(argv[i], "--dolby") == 0) mode_dolby = 1;
+        else if (strcmp(argv[i], "--no-dolby") == 0) mode_dolby = 0;
         else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             opt_frames = atoll(argv[++i]);
             if (opt_frames < 120) opt_frames = 120;
@@ -1257,33 +1622,61 @@ int main(int argc, char **argv) {
     int8_t pcm_type = (mix_cfg.fmt_pcm > 0) ? mix_cfg.fmt_pcm : 2;
     size_t chunk_frames = (buf_frames > 0 && buf_frames <= 960) ? (size_t)buf_frames : 960;
 
+    DolbyEffect dolby;
+    memset(&dolby, 0, sizeof(dolby));
+    dolby.status_q.fd = dolby.in_q.fd = dolby.out_q.fd = -1;
+    if (mode_dolby) {
+        dolby_init(&dolby, sr, buf_frames > 0 ? buf_frames : opt_frames);
+    }
+
     if (mode_test) {
+        if (dolby.active) dolby_command(&dolby, 0 /* START */);
         rc = send_hal_cmd(&cmdq, &repq, 2 /* START */, 0, &rep);
         fprintf(stderr, "HAL START: rc=%d status=%d state=%d latency=%dms\n",
                 rc, rep.status, rep.state, rep.latency_ms);
-        fprintf(stderr, "Playing 1.2s stereo test chime (sr=%d pcm=%d frameBytes=%d chunk=%zu)...\n",
-                sr, pcm_type, frame_bytes, chunk_frames);
-        int16_t chunk[960 * 2];
+        fprintf(stderr, "Playing 1.2s stereo test chime (sr=%d pcm=%d frameBytes=%d chunk=%zu dolby=%s)...\n",
+                sr, pcm_type, frame_bytes, chunk_frames, dolby.active ? "ON" : "OFF");
+        float in_f32[960 * 2], out_f32[960 * 2];
+        double sum_in2 = 0.0, sum_out2 = 0.0, sum_diff2 = 0.0;
+        size_t total_samples = 0;
         int total_bursts = (int)((sr * 12 / 10) / (int)chunk_frames);
         for (int b = 0; b < total_bursts && g_running; b++) {
             double freq = (b < total_bursts / 3) ? 523.25 : ((b < total_bursts * 2 / 3) ? 659.25 : 783.99);
             for (size_t i = 0; i < chunk_frames; i++) {
                 double t = (b * (double)chunk_frames + (double)i) / (double)sr;
-                int16_t v = (int16_t)(12000.0 * sin(2.0 * M_PI * freq * t));
-                chunk[i * 2] = v;
-                chunk[i * 2 + 1] = v;
+                float v = (float)(0.35 * sin(2.0 * M_PI * freq * t));
+                in_f32[i * 2] = v;
+                in_f32[i * 2 + 1] = v;
             }
-            size_t wb = convert_and_write_pcm(&dataq, chunk, chunk_frames, pcm_type, frame_bytes);
+            if (dolby.active) {
+                dolby_process_f32(&dolby, in_f32, out_f32, chunk_frames);
+            } else {
+                memcpy(out_f32, in_f32, chunk_frames * 8);
+            }
+            for (size_t i = 0; i < chunk_frames * 2; i++) {
+                double a = in_f32[i], c = out_f32[i], df = c - a;
+                sum_in2 += a * a;
+                sum_out2 += c * c;
+                sum_diff2 += df * df;
+            }
+            total_samples += chunk_frames * 2;
+            size_t wb = write_f32_to_hal(&dataq, out_f32, chunk_frames, pcm_type, frame_bytes);
             rc = send_hal_cmd(&cmdq, &repq, 3 /* BURST */, (int32_t)wb, &rep);
             if (b == 0 || b == total_bursts - 1 || rc != 0 || rep.status != 0) {
                 fprintf(stderr, "  BURST[%d] (%zu bytes): rc=%d status=%d consumed=%d state=%d latency=%dms\n",
                         b, wb, rc, rep.status, rep.fmq_bytes, rep.state, rep.latency_ms);
             }
         }
+        if (total_samples > 0) {
+            fprintf(stderr, "Dolby RMS check: in=%.4f out=%.4f diff=%.4f (active=%d)\n",
+                    sqrt(sum_in2 / total_samples), sqrt(sum_out2 / total_samples),
+                    sqrt(sum_diff2 / total_samples), dolby.active);
+        }
         rc = send_hal_cmd(&cmdq, &repq, 4 /* DRAIN */, 0, &rep);
         fprintf(stderr, "HAL DRAIN: rc=%d status=%d state=%d\n", rc, rep.status, rep.state);
         rc = send_hal_cmd(&cmdq, &repq, 5 /* STANDBY */, 0, &rep);
         fprintf(stderr, "HAL STANDBY: rc=%d status=%d state=%d\n", rc, rep.status, rep.state);
+        if (dolby.active) dolby_command(&dolby, 1 /* STOP */);
         fprintf(stderr, "TEST_CHIME_DONE\n");
         goto cleanup;
     }
@@ -1302,8 +1695,9 @@ int main(int argc, char **argv) {
         ret = 8;
         goto cleanup;
     }
-    fprintf(stderr, "o3_aidl_audio_sink: READY on 127.0.0.1:%d -> port=%d (sr=%d pcm=%d frameBytes=%d bufFrames=%lld input=%s)\n",
-            port, mix_info.port_id, sr, pcm_type, frame_bytes, (long long)buf_frames, mode_s32 ? "s32le" : "s16le");
+    fprintf(stderr, "o3_aidl_audio_sink: READY on 127.0.0.1:%d -> port=%d (sr=%d pcm=%d frameBytes=%d bufFrames=%lld input=%s dolby=%s)\n",
+            port, mix_info.port_id, sr, pcm_type, frame_bytes, (long long)buf_frames,
+            mode_s32 ? "s32le" : "s16le", dolby.active ? "ON(DAX3)" : "OFF");
 
     size_t in_fb = mode_s32 ? 8 : 4;
     size_t max_burst = (dataq.ring_bytes / (size_t)(frame_bytes > 0 ? frame_bytes : 8)) * in_fb;
@@ -1311,7 +1705,9 @@ int main(int argc, char **argv) {
     if (want_bytes == 0 || want_bytes > max_burst) want_bytes = max_burst;
     if (want_bytes > 16384) want_bytes = 16384;
     uint8_t *buf = (uint8_t *)malloc(want_bytes);
-    if (!buf) { ret = 9; goto cleanup; }
+    float *dap_in  = (float *)malloc(2048 * 2 * sizeof(float));
+    float *dap_out = (float *)malloc(2048 * 2 * sizeof(float));
+    if (!buf || !dap_in || !dap_out) { free(buf); free(dap_in); free(dap_out); ret = 9; goto cleanup; }
 
     while (g_running) {
         int cli = accept(srv, NULL, NULL);
@@ -1365,6 +1761,7 @@ int main(int argc, char **argv) {
             size_t frames = tot / in_fb;
             if (frames > 0) {
                 if (!started) {
+                    if (dolby.active) dolby_command(&dolby, 0 /* START */);
                     send_hal_cmd(&cmdq, &repq, 2 /* START */, 0, &rep);
                     started = 1;
                 }
@@ -1377,15 +1774,25 @@ int main(int argc, char **argv) {
                     usleep(1000);
                 }
                 size_t wb = 0;
-                if (mode_s32 && pcm_type == 2 && frame_bytes == 8) {
+                if (dolby.active) {
+                    size_t nf = frames > 2048 ? 2048 : frames;
+                    if (mode_s32) {
+                        const int32_t *src = (const int32_t *)buf;
+                        for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)((double)src[i] / 2147483648.0);
+                    } else {
+                        const int16_t *src = (const int16_t *)buf;
+                        for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)src[i] / 32768.0f;
+                    }
+                    dolby_process_f32(&dolby, dap_in, dap_out, nf);
+                    wb = write_f32_to_hal(&dataq, dap_out, nf, pcm_type, frame_bytes);
+                } else if (mode_s32 && pcm_type == 2 && frame_bytes == 8) {
                     size_t nbytes = frames * 8;
                     if (fmq_write_bytes(&dataq, buf, nbytes) == 0) wb = nbytes;
                 } else if (mode_s32 && pcm_type == 4 && frame_bytes == 8) {
-                    float tmpf[2048 * 2];
                     size_t nf = frames > 2048 ? 2048 : frames;
                     const int32_t *src = (const int32_t *)buf;
-                    for (size_t i = 0; i < nf * 2; i++) tmpf[i] = (float)((double)src[i] / 2147483648.0);
-                    if (fmq_write_bytes(&dataq, tmpf, nf * 8) == 0) wb = nf * 8;
+                    for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)((double)src[i] / 2147483648.0);
+                    if (fmq_write_bytes(&dataq, dap_in, nf * 8) == 0) wb = nf * 8;
                 } else {
                     wb = convert_and_write_pcm(&dataq, (const int16_t *)buf, frames, pcm_type, frame_bytes);
                 }
@@ -1403,14 +1810,20 @@ int main(int argc, char **argv) {
                 carry = tot;
             }
         }
-        if (started) send_hal_cmd(&cmdq, &repq, 5 /* STANDBY */, 0, &rep);
+        if (started) {
+            send_hal_cmd(&cmdq, &repq, 5 /* STANDBY */, 0, &rep);
+            if (dolby.active) dolby_command(&dolby, 1 /* STOP */);
+        }
         fprintf(stderr, "o3_aidl_audio_sink: client disconnected\n");
         close(cli);
     }
     free(buf);
+    free(dap_in);
+    free(dap_out);
     close(srv);
 
 cleanup:
+    dolby_cleanup(&dolby);
     close_stream_out(stream);
     if (stream) B.decStrong(stream);
     reset_audio_patch(mod, patch_id);

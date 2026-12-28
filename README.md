@@ -33,7 +33,7 @@ flowchart LR
     C --> E["AIDL & PipeWire 桥接<br/>扬声器 · 麦克风 · 蓝牙 · 指纹 · 摄像头"]
     C --> G["电源管理 o3-powerd<br/>power-saver · balanced · performance"]
     C --> F["本地 AI 推理<br/>llama.cpp (SME2/Vulkan) &<br/>独立 o3_npu_llm_fast (4-CU NPU)"]
-    D -- "顶栏 Android 按钮 (二次确认)<br/>o3.android → o3-exit" --> A
+    D -- "顶栏 HyperOS 按钮 (二次确认)<br/>o3.android → o3-exit" --> A
 ```
 
 ---
@@ -112,9 +112,9 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | 模块 | 状态 | 说明 |
 | --- | :---: | --- |
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`、`start-hyprland` 看门狗拉起（无警告）、触摸/键盘/默认关闭高耗电动画屏保（5 分钟自动锁屏） / `wechat-bin` |
-| 扬声器 & 麦克风 | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire；`o3-audio-bridge` / `o3-mic-bridge` 按需事件驱动唤醒，空闲自动进入 `HAL STANDBY` 降待机功耗 |
+| 扬声器 & 麦克风（含杜比全景声） | ✅ | `o3_aidl_audio_sink.c` (`:4714`) 原生接入小米/杜比 **Dolby Atmos (`DAX3_3.14.0.8_r1` / `libswdapaidl.so`)** 与 `speaker_landscape` 8 扬声器原厂调音（空闲自动 `dolby.STOP` + `HAL STANDBY`，支持 `--no-dolby` 回退）；`o3_aidl_audio_source.c` (`:4715`) + PipeWire；`o3-audio-bridge` / `o3-mic-bridge` 按需事件驱动唤醒 |
 | 蓝牙 / 指纹 / 摄像头 / 传感器 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`, `O3RQ` 低分辨率快照) / `o3_sensor_bridge` (AIDL V3 `ISensors` 光感) |
-| 顶栏状态插件 | ✅ | `o3.android`（二次确认切回 Android）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
+| 顶栏状态插件 | ✅ | `o3.android`（顶栏显示 **HyperOS**，二次确认切回 HyperOS）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
 | 电源管理 | ✅ | `o3-powerd` v2（33 节点精细调优 CPU `xres` + GPU 频限/轮询 + Wi-Fi 省电）+ `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 及熄屏专属 `standby` 档；`o3-lid-watch` 监听 `xiaomi-hall` 官方原装悬浮键盘合盖 `SW_LID` 自动熄屏锁屏/开盖亮屏 |
 | 自动亮度 / 眼神提亮 / 防锁屏 | ✅ | `o3_sensor_bridge`（SIP3635 ALS）+ `o3-auto-brightness`（环境光平滑曲线 + 注视 +18% + 无人 12s 降至 5% 节能 + 锁屏节能）+ `o3-gaze-detect`（Haar 低功耗限帧人脸/眼部检测）+ `o3-idle-guard`（任务运行期间抑制自动锁屏） |
 | 官方原装悬浮键盘背光 | ✅ | `o3-kbd-backlight` 通过 `/dev/nanodev0` 控制官方原装悬浮键盘（Nanosic MCU）背光 0–100%，接管 `omarchy-brightness-keyboard`（Fn 背光键 / `Ctrl`+亮度键 / 锁屏关灯与唤醒恢复 + OSD） |

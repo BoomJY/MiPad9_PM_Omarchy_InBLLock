@@ -1,8 +1,8 @@
 [Desktop Entry]
 Version=1.0
-Name=切回 Android
-Name[en]=Switch to Android
-Comment=Exit Omarchy desktop and restore Android immediately
+Name=切回 HyperOS
+Name[en]=Switch to HyperOS
+Comment=Exit Omarchy desktop and restore HyperOS immediately
 Exec=/usr/local/bin/o3-exit
 Icon=computer
 Terminal=false

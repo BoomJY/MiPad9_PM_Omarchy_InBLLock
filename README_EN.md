@@ -33,7 +33,7 @@ flowchart LR
     C --> E["AIDL & PipeWire Bridges<br/>Speaker · Mic · BT · FP · Cam"]
     C --> G["Power Management o3-powerd<br/>power-saver · balanced · performance"]
     C --> F["Local AI Inference<br/>llama.cpp (SME2/Vulkan) &<br/>Standalone o3_npu_llm_fast"]
-    D -- "Top-bar Android Button (double-tap confirm)<br/>o3.android → o3-exit" --> A
+    D -- "Top-bar HyperOS Button (double-tap confirm)<br/>o3.android → o3-exit" --> A
 ```
 
 ---
@@ -101,9 +101,9 @@ flowchart LR
 | Component | Status | Details |
 | --- | :---: | --- |
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, GPU-heavy idle screensaver disabled by default (`lock: 300s`), `wechat-bin` |
-| Audio & Mic | ✅ | `o3_aidl_audio_sink.c` (`:4714`) + `o3_aidl_audio_source.c` (`:4715`) + PipeWire; event-driven on-demand `o3-audio-bridge` / `o3-mic-bridge` with automatic `HAL STANDBY` when idle |
+| Audio, Mic & Dolby Atmos | ✅ | `o3_aidl_audio_sink.c` (`:4714`) natively routes through Xiaomi/Dolby **Atmos (`DAX3_3.14.0.8_r1` / `libswdapaidl.so`)** with factory 8-speaker `speaker_landscape` tuning (auto `dolby.STOP` + `HAL STANDBY` when idle; `--no-dolby` fallback); `o3_aidl_audio_source.c` (`:4715`) + PipeWire; event-driven on-demand `o3-audio-bridge` / `o3-mic-bridge` |
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
-| One-Click Dual-OS Switcher | ✅ | Top-bar `Android` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
+| One-Click Dual-OS Switcher | ✅ | Top-bar `HyperOS` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
 | Power Management | ✅ | `o3-powerd` v2 (33 tuned CPU `xres` + GPU max/polling + Wi-Fi PS sysfs knobs) + `powerprofilesctl` shim (`power-saver` / `balanced` / `performance` + screen-off `standby` profile) + `o3-lid-watch` official Xiaomi floating keyboard cover (`SW_LID`) auto screen-off/lock |
 | Auto-brightness / Gaze / Idle Guard | ✅ | `o3_sensor_bridge` (SIP3635 ALS) + `o3-auto-brightness` (smooth ambient curve, +18% gaze boost, 5% absent eco dim after 12s, lock-screen eco dim) + `o3-gaze-detect` (low-power paced Haar face/eye detection) + `o3-idle-guard` (suppresses auto-lock while work is running) |
 | Official Xiaomi Floating Keyboard Backlight | ✅ | `o3-kbd-backlight` drives the official Xiaomi floating keyboard (Nanosic MCU) backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD) |

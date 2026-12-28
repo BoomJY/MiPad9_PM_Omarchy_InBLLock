@@ -74,7 +74,7 @@ Use this skill when inspecting or controlling tablet hardware, diagnosing deskto
 
 ## 3. Audio, Mic, Camera, Bluetooth & Fingerprint
 
-- **Speakers**: PipeWire default sink `o3_aaudio_speakers` -> `/home/droid/.local/bin/o3-audio-bridge` (`parec` -> `socat` -> host `127.0.0.1:4714` `o3_aidl_audio_sink`).
+- **Speakers (with Dolby Atmos)**: PipeWire default sink `o3_aaudio_speakers` -> `/home/droid/.local/bin/o3-audio-bridge` (`parec` -> `socat` -> host `127.0.0.1:4714` `o3_aidl_audio_sink`, which routes through native Xiaomi/Dolby Atmos `DAX3_3.14.0.8_r1` `libswdapaidl.so` with 8-speaker `speaker_landscape` tuning and enters `dolby.STOP` + `HAL STANDBY` when idle; pass `--no-dolby` to bypass).
   - Check: `pactl info` and `tail -n 20 /run/o3-logs/aidl-sink.log`.
 - **Microphone**: Host `o3_aidl_audio_source` (`127.0.0.1:4715`) -> `/home/droid/.local/bin/o3-mic-bridge` -> PipeWire `o3_builtin_mic`.
 - **Camera**: Host `o3_cam_bridge` (`/run/o3-cam/cam.sock`) -> `/usr/local/bin/o3-pw-camera` (PipeWire virtual camera; yields cleanly between `o3-gaze-detect` and apps).
