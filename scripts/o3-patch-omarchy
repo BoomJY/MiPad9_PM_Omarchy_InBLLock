@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """o3-patch-omarchy — idempotently apply tablet-specific Omarchy shell patches.
 
 Applied inside the rootfs by install.sh / install.ps1:
@@ -8,15 +8,15 @@ Applied inside the rootfs by install.sh / install.ps1:
      wakeRequested() unless a button/finger is actually pressed; touch press
      wakes immediately via onPressed. This prevents the lock surface mapping
      right after a power-key blank from immediately relighting the panel.
+
+Patches both the upstream lock plugin and any active clone lock plugins under
+/home/droid/.config/omarchy/plugins (e.g. the live-wallpaper fork droid.lock).
 """
 import os
 import shutil
 import sys
 
 ROOT = os.environ.get("O3_ROOTFS", "/")
-LOCK_DIR = os.path.join(ROOT, "usr/share/omarchy/shell/plugins/lock")
-SERVICE = os.path.join(LOCK_DIR, "Service.qml")
-LOCKVIEW = os.path.join(LOCK_DIR, "LockView.qml")
 
 
 def backup(path):
@@ -25,34 +25,48 @@ def backup(path):
         shutil.copy2(path, bak)
 
 
-def patch_service():
-    if not os.path.isfile(SERVICE):
-        print("o3-patch-omarchy: missing %s" % SERVICE)
-        return 1
-    backup(SERVICE)
-    with open(SERVICE, "r", encoding="utf-8", errors="replace") as fh:
+def lock_dirs():
+    dirs = []
+    upstream = os.path.join(ROOT, "usr/share/omarchy/shell/plugins/lock")
+    if os.path.isdir(upstream):
+        dirs.append(upstream)
+    clones = os.path.join(ROOT, "home/droid/.config/omarchy/plugins")
+    if os.path.isdir(clones):
+        for name in sorted(os.listdir(clones)):
+            d = os.path.join(clones, name)
+            if os.path.isdir(d) and (
+                os.path.isfile(os.path.join(d, "Service.qml"))
+                or os.path.isfile(os.path.join(d, "LockView.qml"))
+            ):
+                if d not in dirs:
+                    dirs.append(d)
+    return dirs
+
+
+def patch_service(path):
+    if not os.path.isfile(path):
+        return 0
+    backup(path)
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
         src = fh.read()
     orig = src
-
     # 1. Lock-screen blank timeout: 5s upstream is too aggressive on tablet.
     src = src.replace("readonly property int idleMs: 5000",
                       "readonly property int idleMs: 30000")
-
     if src != orig:
-        with open(SERVICE, "w", encoding="utf-8") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
-        print("o3-patch-omarchy: patched Service.qml")
+        print("o3-patch-omarchy: patched %s" % path)
     else:
-        print("o3-patch-omarchy: Service.qml already patched")
+        print("o3-patch-omarchy: %s already ok" % path)
     return 0
 
 
-def patch_lockview():
-    if not os.path.isfile(LOCKVIEW):
-        print("o3-patch-omarchy: missing %s" % LOCKVIEW)
-        return 1
-    backup(LOCKVIEW)
-    with open(LOCKVIEW, "r", encoding="utf-8", errors="replace") as fh:
+def patch_lockview(path):
+    if not os.path.isfile(path):
+        return 0
+    backup(path)
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
         src = fh.read()
     orig = src
 
@@ -71,17 +85,23 @@ def patch_lockview():
         src = src.replace(old, new, 1)
 
     if src != orig:
-        with open(LOCKVIEW, "w", encoding="utf-8") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
-        print("o3-patch-omarchy: patched LockView.qml")
+        print("o3-patch-omarchy: patched %s" % path)
     else:
-        print("o3-patch-omarchy: LockView.qml already patched")
+        print("o3-patch-omarchy: %s already ok" % path)
     return 0
 
 
 def main():
-    rc = patch_service()
-    rc |= patch_lockview()
+    dirs = lock_dirs()
+    if not dirs:
+        print("o3-patch-omarchy: no lock plugin directories found")
+        return 1
+    rc = 0
+    for d in dirs:
+        rc |= patch_service(os.path.join(d, "Service.qml"))
+        rc |= patch_lockview(os.path.join(d, "LockView.qml"))
     return rc
 
 

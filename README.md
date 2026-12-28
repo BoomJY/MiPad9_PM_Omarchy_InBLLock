@@ -148,6 +148,7 @@ chmod +x scripts/install.sh
 - **⌨️ 悬浮键盘背光**：`o3-kbd-backlight` 通过 `/dev/nanodev0`（Nanosic I2C 桥）直接控制键盘背光 0–100%，并接管 Omarchy 的 `omarchy-brightness-keyboard`（`Fn` 背光键 / `Ctrl+显示器亮度键` / 锁屏自动关灯与唤醒恢复，附带 OSD）；手动命令：`o3-kbd-backlight up|down|cycle|off|restore|status|set <0-100>`。
 - **💤 屏保防误触**：`o3-idle-guard` 通过持久的 `org.freedesktop.ScreenSaver.Inhibit` 在本地 AI / 代理任务（`opencode` 等含子进程）/ 编译 / 下载 / 媒体转码 / 高 CPU 或网络任务运行期间抑制 Omarchy 屏保与自动锁屏；单一 1 秒采样窗口检测、45 秒滚动保护期避免任务间隙误释放，并校验 D-Bus 服务宿主防止 Quickshell 重启后残留失效 cookie；熄屏/合盖时自动暂停，亮屏恢复。不污染“Stay Awake”开关，支持 `o3-idle-guard --status` / `--hold <秒>` / `--release`。
 - **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。**电源键/锁屏状态统一**：`o3-screen-toggle` 与 `omarchy-brightness-display` 共用 `/tmp/o3_screen_state` 等状态，按下电源键只熄屏锁屏一次，不会先黑屏又被锁屏界面重新点亮；锁屏页仅在真正触控/按键时亮屏（误触悬停不亮），30 秒无操作后才进入熄屏节能。**悬浮键盘合盖自动熄屏**：`o3-lid-watch` 监听内核 `xiaomi-hall` 的 `SW_LID` 事件（`o3-drm-session` 自动把 `lid_hall` 切到直接 GPIO IRQ 模式），合上即调 `o3-screen-toggle off`（锁屏 + 背光 0 + 省电），打开若此前由合盖熄屏则自动恢复亮度（纯背光控制，不调 DPMS）。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。
+- **⚡ 120W 快充温控解锁**：`o3-fast-charge` 解除 MCA 软件档位限流（`wired_thermal_remove=1`、`cooling_device7` 解除 5A/7 档、`wired_chg_curr` 恢复 22A 上限），恢复 Pad 9 Pro Max 原生 120W 快充能力（`o3-drm-session` 自动拉起守护，支持 `o3-fast-charge status|apply|restore`；硬件 JEITA 电池温度保护与临界温控仍由固件强制生效）。
 - **🛡️ 二次确认切换**：顶栏 `Android` 按钮需在 4 秒内连点两次（第一次变为 `再点确认`）才会退出桌面，防止误触切回。
 
 ---

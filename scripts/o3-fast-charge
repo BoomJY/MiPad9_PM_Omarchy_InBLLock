@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# o3-fast-charge — lift Xiaomi MCA wired-charging software thermal step.
+#
+# The Pad 9 Pro Max supports 120W HyperCharge (DT max_power=120000,
+# div_max_curr=21600mA / max current 22000000uA). Xiaomi's thermal daemon
+# (mi_thermald) steps cooling_device7 / wired_ctrl_limit down through the
+# DT `wired_thermal` table, hitting 5A at level 7. Setting
+# wired_thermal_remove=1 tells mca_charger_thermal to skip the software
+# current cap, and resetting cooling_device7/cur_state to 0 clears the
+# active level. Hardware JEITA battery temp limits and critical trips
+# remain enforced by the charger firmware.
+#
+# Usage: o3-fast-charge [status|apply|restore|daemon]
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin
+
+TH=/sys/class/xm_power/charger/charger_thermal
+REMOVE=$TH/wired_thermal_remove
+CTRL=$TH/wired_ctrl_limit
+CHG1=$TH/wired_chg_curr
+CHG2=$TH/wired_chg_curr2
+COOL=/sys/class/thermal/cooling_device7/cur_state
+COOL_TYPE=/sys/class/thermal/cooling_device7/type
+MAX_CUR=22000000
+LOG=/run/o3-logs/fast-charge.log
+
+read_int() {
+  local v
+  v=$(cat "$1" 2>/dev/null || true)
+  case "$v" in
+    ''|*[!0-9-]*) echo 0 ;;
+    *) echo "$v" ;;
+  esac
+}
+
+write_val() {
+  local path="$1" val="$2" cur
+  [ -e "$path" ] || return 0
+  cur=$(read_int "$path")
+  [ "$cur" = "$val" ] && return 0
+  echo "$val" > "$path" 2>/dev/null || true
+}
+
+log() {
+  echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null || true
+}
+
+apply_fast() {
+  local changed=0
+  if [ -e "$REMOVE" ]; then
+    if [ "$(read_int "$REMOVE")" != "1" ]; then
+      echo 1 > "$REMOVE" 2>/dev/null && changed=1
+    fi
+  fi
+  # Clear the active wired thermal level (level 7 previously capped at 5A).
+  if [ -e "$COOL" ]; then
+    local lv
+    lv=$(read_int "$COOL")
+    if [ "$lv" != "0" ]; then
+      echo 0 > "$COOL" 2>/dev/null && changed=1
+    fi
+  fi
+  # Ensure thermal FCC override is at hardware/DT max (22A) rather than a
+  # reduced thermal vote.
+  if [ -e "$CHG1" ]; then
+    local c1
+    c1=$(read_int "$CHG1")
+    if [ "$c1" != "$MAX_CUR" ]; then
+      echo "$MAX_CUR" > "$CHG1" 2>/dev/null && changed=1
+    fi
+  fi
+  if [ -e "$CHG2" ]; then
+    local c2
+    c2=$(read_int "$CHG2")
+    if [ "$c2" != "$MAX_CUR" ]; then
+      echo "$MAX_CUR" > "$CHG2" 2>/dev/null && changed=1
+    fi
+  fi
+  if [ "$changed" -eq 1 ]; then
+    log "fast-charge applied: remove=$(read_int "$REMOVE") ctrl=$(read_int "$CTRL") cool=$(read_int "$COOL") chg=$(read_int "$CHG1")"
+  fi
+}
+
+restore_normal() {
+  if [ -e "$REMOVE" ]; then
+    echo 0 > "$REMOVE" 2>/dev/null || true
+  fi
+  log "thermal remove cleared: remove=$(read_int "$REMOVE") ctrl=$(read_int "$CTRL")"
+}
+
+show_status() {
+  printf "wired_thermal_remove=%s\n" "$(read_int "$REMOVE")"
+  printf "wired_ctrl_limit=%s\n" "$(read_int "$CTRL")"
+  printf "cooling_device7_type=%s cur_state=%s max_state=%s\n" \
+    "$(cat "$COOL_TYPE" 2>/dev/null || echo '?')" \
+    "$(read_int "$COOL")" \
+    "$(read_int /sys/class/thermal/cooling_device7/max_state)"
+  printf "wired_chg_curr=%s wired_chg_curr2=%s\n" "$(read_int "$CHG1")" "$(read_int "$CHG2")"
+  printf "usb_online=%s battery_status=%s battery_temp=%s\n" \
+    "$(read_int /sys/class/power_supply/usb/online)" \
+    "$(cat /sys/class/power_supply/battery/status 2>/dev/null || echo unknown)" \
+    "$(read_int /sys/class/power_supply/battery/temp)"
+}
+
+case "${1:-status}" in
+  status) show_status ;;
+  apply)  apply_fast; show_status ;;
+  restore) restore_normal; show_status ;;
+  daemon)
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+    log "daemon started"
+    while true; do
+      apply_fast
+      sleep 2
+    done
+    ;;
+  *)
+    echo "Usage: $0 [status|apply|restore|daemon]" >&2
+    exit 2
+    ;;
+esac

@@ -40,6 +40,7 @@ Invoke-Adb push "$ROOT\scripts\o3-screen-toggle" /data/local/tmp/o3-screen-toggl
 Invoke-Adb push "$ROOT\scripts\o3-lid-watch" /data/local/tmp/o3-lid-watch
 Invoke-Adb push "$ROOT\scripts\o3-idle-guard" /data/local/tmp/o3-idle-guard
 Invoke-Adb push "$ROOT\scripts\o3-auto-brightness" /data/local/tmp/o3-auto-brightness
+Invoke-Adb push "$ROOT\scripts\o3-fast-charge" /data/local/tmp/o3-fast-charge
 Invoke-Adb push "$ROOT\scripts\o3-start-owed" /data/local/tmp/o3-start-owed
 Invoke-Adb push "$ROOT\scripts\o3-kbd-backlight" /data/local/tmp/o3-kbd-backlight
 Invoke-Adb push "$ROOT\scripts\omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
@@ -61,6 +62,7 @@ mv /data/local/tmp/o3-screen-toggle "$R/home/droid/.local/bin/o3-screen-toggle"
 mv /data/local/tmp/o3-lid-watch "$R/home/droid/.local/bin/o3-lid-watch"
 mv /data/local/tmp/o3-idle-guard "$R/home/droid/.local/bin/o3-idle-guard"
 mv /data/local/tmp/o3-auto-brightness "$R/usr/local/bin/o3-auto-brightness"
+mv /data/local/tmp/o3-fast-charge "$R/usr/local/bin/o3-fast-charge"
 mv /data/local/tmp/o3-start-owed "$R/home/droid/.local/bin/o3-start-owed"
 mv /data/local/tmp/o3-kbd-backlight "$R/usr/local/bin/o3-kbd-backlight"
 if [ -f "$R/usr/bin/omarchy-brightness-keyboard" ] && [ ! -f "$R/usr/bin/omarchy-brightness-keyboard.o3-orig" ]; then
@@ -72,7 +74,7 @@ if [ -f "$R/usr/bin/omarchy-brightness-display" ] && [ ! -f "$R/usr/bin/omarchy-
 fi
 mv /data/local/tmp/omarchy-brightness-display "$R/usr/bin/omarchy-brightness-display"
 mv /data/local/tmp/o3-patch-omarchy "$R/usr/local/bin/o3-patch-omarchy"
-chmod 755 "$R/usr/local/bin/o3-patch-omarchy" "$R/usr/bin/omarchy-brightness-display" "$R/usr/local/bin/o3-kbd-backlight" "$R/usr/bin/omarchy-brightness-keyboard" "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed" "$R/usr/local/bin/o3-auto-brightness"
+chmod 755 "$R/usr/local/bin/o3-patch-omarchy" "$R/usr/bin/omarchy-brightness-display" "$R/usr/local/bin/o3-kbd-backlight" "$R/usr/bin/omarchy-brightness-keyboard" "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed" "$R/usr/local/bin/o3-auto-brightness" "$R/usr/local/bin/o3-fast-charge"
 chown 1000:982 "$R/home/droid/.local/bin/o3-screen-toggle" "$R/home/droid/.local/bin/o3-lid-watch" "$R/home/droid/.local/bin/o3-idle-guard" "$R/home/droid/.local/bin/o3-start-owed"
 mv /data/local/tmp/o3-switch-android.desktop "$R/home/droid/.local/share/applications/o3-switch-android.desktop"
 rm -rf "$R/home/droid/.config/omarchy/plugins/o3.proxy"

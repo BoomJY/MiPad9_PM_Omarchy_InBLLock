@@ -32,6 +32,7 @@ cleanup() {
   pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-gaze-detect' 2>/dev/null
+  pkill -f '[o]3-fast-charge' 2>/dev/null
   pkill -u "$SUID_" -x owe-render 2>/dev/null
   pkill -u "$SUID_" -x owed 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
@@ -118,6 +119,10 @@ fi
 if [ -x /usr/local/bin/o3-powerd ] && ! pgrep -f "[o]3-powerd" >/dev/null 2>&1; then
   nohup /usr/local/bin/o3-powerd >>/run/o3-logs/powerd.log 2>&1 </dev/null &
 fi
+if [ -x /usr/local/bin/o3-fast-charge ] && ! pgrep -f "[o]3-fast-charge" >/dev/null 2>&1; then
+  nohup /usr/local/bin/o3-fast-charge daemon >>/run/o3-logs/fast-charge.log 2>&1 < /dev/null &
+fi
+
 if [ -x /usr/local/bin/o3-bluez-shim ] && [ -x /opt/o3-bt-venv/bin/python ] && ! pgrep -f o3-bluez-shim >/dev/null 2>&1; then
   nohup /opt/o3-bt-venv/bin/python -u /usr/local/bin/o3-bluez-shim >>/run/o3-logs/bluez-shim.log 2>&1 </dev/null &
 fi
