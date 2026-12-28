@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/badge/Release-v1.0.8-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
-[![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
 
 [**🇨🇳 简体中文**](README.md) · [**🇺🇸 English**](README_EN.md) · [**📦 下载 Release 一键包**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) · [**📘 交接运维手册**](docs/HANDOFF_OMARCHY_AND_LLM.md) · [**☕ 赞助支持**](#-赞助与支持--support)
 
@@ -234,6 +234,6 @@ MiPad9_PM_Omarchy_InBLLock/
 <div align="center">
 
 **持续优化中 · 欢迎 Star ⭐ / Issue / PR**<br/>
-Licensed under the [MIT License](LICENSE).
+采用双许可协议（Dual License）：开源使用遵循 [**GNU GPL-3.0**](LICENSE)（衍生分发须同协议开源），闭源集成 / 付费代刷 / 商业打包分发须获取 [**商业授权**](LICENSE-COMMERCIAL.md)。
 
 </div>

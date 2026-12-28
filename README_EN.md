@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/badge/Release-v1.0.8-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
-[![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
 
 [**🇨🇳 简体中文**](README.md) · [**🇺🇸 English**](README_EN.md) · [**📦 Download Release**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) · [**📘 Handoff Guide (ZH)**](docs/HANDOFF_OMARCHY_AND_LLM.md) · [**☕ Support**](#-support--donate)
 
@@ -200,6 +200,6 @@ If this project helped you run Linux or fast local AI on your tablet, feel free 
 <div align="center">
 
 **Actively Optimized · Stars ⭐ / Issues / PRs Welcome**<br/>
-Licensed under the [MIT License](LICENSE).
+Dual-licensed under [**GNU GPL-3.0**](LICENSE) (copyleft open source) and a [**Commercial License**](LICENSE-COMMERCIAL.md) (required for closed-source distribution, paid flashing services, or commercial bundling).
 
 </div>
