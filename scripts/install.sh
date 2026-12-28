@@ -35,6 +35,8 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-start-owed" /data/local/tmp/o3-start-owed
 "${ADB[@]}" push "$ROOT/scripts/o3-kbd-backlight" /data/local/tmp/o3-kbd-backlight
 "${ADB[@]}" push "$ROOT/scripts/omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
+"${ADB[@]}" push "$ROOT/scripts/omarchy-brightness-display" /data/local/tmp/omarchy-brightness-display
+"${ADB[@]}" push "$ROOT/scripts/o3-patch-omarchy" /data/local/tmp/o3-patch-omarchy
 "${ADB[@]}" push "$ROOT/scripts/flclash" /data/local/tmp/flclash
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
@@ -52,11 +54,16 @@ echo "=== [3/5] Installing session, power, proxy, Hyprland & Omarchy plugins ===
   mv /data/local/tmp/o3-auto-brightness \"\$R/usr/local/bin/o3-auto-brightness\"
   mv /data/local/tmp/o3-start-owed \"\$R/home/droid/.local/bin/o3-start-owed\"
   mv /data/local/tmp/o3-kbd-backlight \"\$R/usr/local/bin/o3-kbd-backlight\"
-  if [ -f \"\$R/usr/bin/omarchy-brightness-keyboard\" ] && ! grep -q o3-kbd-backlight \"\$R/usr/bin/omarchy-brightness-keyboard\" 2>/dev/null; then
+  if [ -f \"\$R/usr/bin/omarchy-brightness-keyboard\" ] && [ ! -f \"\$R/usr/bin/omarchy-brightness-keyboard.o3-orig\" ]; then
     cp -p \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/usr/bin/omarchy-brightness-keyboard.o3-orig\" 2>/dev/null || true
   fi
   mv /data/local/tmp/omarchy-brightness-keyboard \"\$R/usr/bin/omarchy-brightness-keyboard\"
-  chmod 755 \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\"
+  if [ -f \"\$R/usr/bin/omarchy-brightness-display\" ] && [ ! -f \"\$R/usr/bin/omarchy-brightness-display.o3-orig\" ]; then
+    cp -p \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/bin/omarchy-brightness-display.o3-orig\" 2>/dev/null || true
+  fi
+  mv /data/local/tmp/omarchy-brightness-display \"\$R/usr/bin/omarchy-brightness-display\"
+  mv /data/local/tmp/o3-patch-omarchy \"\$R/usr/local/bin/o3-patch-omarchy\"
+  chmod 755 \"\$R/usr/local/bin/o3-patch-omarchy\" \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\"
   chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\"
   mv /data/local/tmp/o3-switch-android.desktop \"\$R/home/droid/.local/share/applications/o3-switch-android.desktop\"
   rm -rf \"\$R/home/droid/.config/omarchy/plugins/o3.proxy\"
@@ -80,7 +87,7 @@ for p in o3.android o3.camera; do
   "${ADB[@]}" shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 done
 "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
-for h in looknfeel.lua input.lua autostart.lua; do
+for h in looknfeel.lua input.lua autostart.lua bindings.lua; do
   "${ADB[@]}" push "$ROOT/scripts/hypr/$h" "/data/local/tmp/o3_hypr_$h"
   "${ADB[@]}" shell "su -c 'DST=/data/local/omarchy/rootfs/home/droid/.config/hypr/$h; [ -f \"\$DST\" ] && cp -p \"\$DST\" \"\$DST.bak-release\" || true; mv /data/local/tmp/o3_hypr_$h \"\$DST\"; chown system:system \"\$DST\"; chmod 644 \"\$DST\"'"
 done
@@ -95,6 +102,7 @@ echo "=== [4/5] Patching shell.json (o3.android, FlClash tray pin, remove o3.pro
     chown system:982 \"\$CFG\"
     chmod 600 \"\$CFG\"
   fi
+  chroot \"\$R\" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
 '"
 
 echo "=== [5/5] Installing OmarchySwitch.apk (if Android is active) ==="

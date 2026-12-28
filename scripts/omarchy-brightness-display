@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Xiaomi Pad 9 Pro Max display backlight wrapper for Omarchy.
+#
+# On xring_drm a DPMS off/on round-trip leaves the DSI panel uninitialized and
+# the screen stays dark, so blanking/waking is done through panel0-backlight
+# only.  State is shared with o3-screen-toggle (/tmp/o3_screen_state,
+# /tmp/o3_blank_brightness, /tmp/o3_saved_power_profile) so power-key blanking
+# and lock-screen idle blanking do not fight each other.
+set -u
+
+step=""
+skip=0
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if ((skip)); then
+    skip=0
+    continue
+  fi
+  case "${args[$i]}" in
+    --no-osd) ;;
+    --monitor) skip=1 ;;
+    off|on)
+      step="${args[$i]}"
+      break
+      ;;
+    *) break ;;
+  esac
+done
+
+if [[ $step != "off" && $step != "on" ]]; then
+  if [[ -x /usr/bin/omarchy-brightness-display.o3-orig ]]; then
+    exec /usr/bin/omarchy-brightness-display.o3-orig "$@"
+  fi
+  exit 1
+fi
+
+BL=/sys/class/backlight/panel0-backlight/brightness
+BLANK=/tmp/o3_blank_brightness
+SAVED=/tmp/o3_saved_brightness
+SAVED_PROF=/tmp/o3_saved_power_profile
+STATE=/tmp/o3_screen_state
+OFF_TS=/tmp/o3_screen_off_ts
+LOCK=/tmp/o3_screen_toggle.lock
+
+read_int() {
+  local v
+  v=$(cat "$1" 2>/dev/null || true)
+  case "$v" in
+    ''|*[!0-9]*) echo 0 ;;
+    *) echo "$v" ;;
+  esac
+}
+
+if command -v flock >/dev/null 2>&1; then
+  if ( : >> "$LOCK" ) 2>/dev/null; then
+    exec 9>>"$LOCK"
+    flock -x 9 2>/dev/null || true
+  fi
+fi
+
+now=$(date +%s)
+cur=$(read_int "$BL")
+
+if [[ $step == "off" ]]; then
+  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q battery screen off >/dev/null 2>&1 &
+  echo off > "$STATE"
+  echo "$now" > "$OFF_TS"
+  if [[ $cur -gt 0 ]]; then
+    echo "$cur" > "$BLANK"
+    echo "$cur" > "$SAVED"
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+      prev=$(powerprofilesctl get 2>/dev/null || true)
+      if [[ -n $prev && $prev != "power-saver" ]]; then
+        echo "$prev" > "$SAVED_PROF"
+      fi
+      powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
+    fi
+    echo 0 > "$BL" 2>/dev/null || true
+  fi
+  exit 0
+fi
+
+# step == "on"
+command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q battery screen on >/dev/null 2>&1 &
+
+state=$(cat "$STATE" 2>/dev/null || echo on)
+off_ts=$(read_int "$OFF_TS")
+if [[ $state == "off" && $off_ts -gt 0 && $now -ge $off_ts && $((now - off_ts)) -lt 1 ]]; then
+  # A wake request triggered by the same power-key/lock transition that just
+  # blanked the screen: keep the screen off instead of bouncing back on.
+  exit 0
+fi
+
+if [[ $cur -le 0 ]]; then
+  val=$(read_int "$BLANK")
+  [[ $val -gt 0 ]] || val=$(read_int "$SAVED")
+  [[ $val -gt 0 ]] || val=2400
+  echo "$val" > "$BL" 2>/dev/null || true
+fi
+echo on > "$STATE"
+rm -f "$OFF_TS" "$SAVED"
+
+if [[ -f $SAVED_PROF ]] && command -v powerprofilesctl >/dev/null 2>&1; then
+  prev=$(cat "$SAVED_PROF" 2>/dev/null || echo balanced)
+  [[ -n $prev ]] || prev=balanced
+  powerprofilesctl apply-temp "$prev" >/dev/null 2>&1 || true
+  rm -f "$SAVED_PROF"
+fi
+exit 0

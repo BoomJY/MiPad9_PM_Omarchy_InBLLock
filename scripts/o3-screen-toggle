@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Control the panel backlight (XF86PowerOff, Super+Shift+L, o3-lid-watch).
+# Control the panel backlight and lock state (XF86PowerOff, Super+Shift+L, o3-lid-watch).
 # Usage: o3-screen-toggle [toggle|off|on]
-# Backlight-only (never DPMS off, which leaves the DSI panel uninitialized on this driver).
-# Turning off locks Omarchy and temporarily switches o3-powerd to power-saver;
-# turning on restores the saved brightness and previous power profile.
+# Backlight-only: on xring_drm a DPMS off/on round-trip leaves the DSI panel
+# uninitialized, so we never touch DPMS. Screen-off locks Omarchy and switches
+# o3-powerd to a temporary power-saver profile; wake restores both. State files
+# are shared with the patched /usr/bin/omarchy-brightness-display so lock-screen
+# idle blank and power-key blank cannot relight each other with a stale value.
 set -u
 MODE="${1:-toggle}"
 case "$MODE" in
@@ -12,9 +14,11 @@ case "$MODE" in
 esac
 
 BL=/sys/class/backlight/panel0-backlight/brightness
+BLANK=/tmp/o3_blank_brightness
 SAVED=/tmp/o3_saved_brightness
 SAVED_PROF=/tmp/o3_saved_power_profile
 STATE=/tmp/o3_screen_state
+OFF_TS=/tmp/o3_screen_off_ts
 LOCK=/tmp/o3_screen_toggle.lock
 LOG=/tmp/o3_screen_toggle.log
 export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
@@ -23,7 +27,7 @@ export PATH="/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin:${PATH:-}"
 
 log() { echo "$(date '+%F %T') [$$] $*" >> "$LOG" 2>/dev/null || true; }
 
-# Serialize concurrent callers (power key, keybinding, lid watcher).
+# Serialize concurrent callers (power key, keybinding, lid watcher, lock blank).
 if command -v flock >/dev/null 2>&1; then
   if ( : >> "$LOCK" ) 2>/dev/null; then
     exec 9>>"$LOCK"
@@ -31,52 +35,111 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-cur=$(cat "$BL" 2>/dev/null || echo 0)
-case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+read_int() {
+  local v
+  v=$(cat "$1" 2>/dev/null || true)
+  case "$v" in
+    ''|*[!0-9]*) echo 0 ;;
+    *) echo "$v" ;;
+  esac
+}
 
-want_off=0
-case "$MODE" in
-  off)
-    [ "$cur" -gt 0 ] && want_off=1
-    ;;
-  on)
-    if [ "$cur" -gt 0 ]; then
-      echo on > "$STATE"
-      exit 0
-    fi
-    ;;
-  toggle)
-    if [ "$cur" -gt 0 ]; then want_off=1; fi
-    ;;
-esac
-
-if [ "$want_off" -eq 1 ]; then
+turn_off() {
+  local cur="$1" prev
+  echo "$cur" > "$BLANK"
   echo "$cur" > "$SAVED"
   if command -v powerprofilesctl >/dev/null 2>&1; then
     prev=$(powerprofilesctl get 2>/dev/null || true)
-    [ -n "$prev" ] && echo "$prev" > "$SAVED_PROF"
+    if [ -n "$prev" ] && [ "$prev" != "power-saver" ]; then
+      echo "$prev" > "$SAVED_PROF"
+    fi
     powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
   fi
-  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell lock lock >/dev/null 2>&1 9>&- &
-  sleep 0.15
-  echo 0 > "$BL" 2>/dev/null
+  # Mark the screen off before requesting the lock so any wake event triggered
+  # by the same power-key press (or lock-surface pointer enter) is suppressed.
   echo off > "$STATE"
-  log "off mode=$MODE brightness=$cur"
-else
-  if [ "$MODE" = off ]; then
-    echo off > "$STATE"
-    log "off (already off)"
-    exit 0
+  date +%s > "$OFF_TS"
+  if command -v omarchy-brightness-keyboard >/dev/null 2>&1; then
+    omarchy-brightness-keyboard --no-osd off >/dev/null 2>&1 || true
   fi
-  val=$(cat "$SAVED" 2>/dev/null || echo 0)
-  case "$val" in ''|*[!0-9]*) val=0 ;; esac
-  [ "$val" -gt 0 ] 2>/dev/null || val=2400
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 2s omarchy-shell -q lock lock >/dev/null 2>&1 || true
+    else
+      omarchy-shell -q lock lock >/dev/null 2>&1 || true
+    fi
+  fi
+  # Wait for the lock surface to map, then blank last so nothing relights it.
+  sleep 0.25
+  echo 0 > "$BL" 2>/dev/null || true
+  echo off > "$STATE"
+  date +%s > "$OFF_TS"
+  log "off mode=$MODE brightness=$cur"
+}
+
+turn_on() {
+  local cur="$1" val prev
+  echo on > "$STATE"
+  rm -f "$OFF_TS"
+  val=$(read_int "$SAVED")
+  [ "$val" -gt 0 ] || val=$(read_int "$BLANK")
+  [ "$val" -gt 0 ] || val=2400
+  if [ "$cur" -le 0 ]; then
+    echo "$val" > "$BL" 2>/dev/null || true
+  fi
+  rm -f "$SAVED" "$BLANK"
   if [ -f "$SAVED_PROF" ] && command -v powerprofilesctl >/dev/null 2>&1; then
     prev=$(cat "$SAVED_PROF" 2>/dev/null || echo balanced)
+    [ -n "$prev" ] || prev=balanced
     powerprofilesctl apply-temp "$prev" >/dev/null 2>&1 || true
     rm -f "$SAVED_PROF"
   fi
-  echo "$val" > "$BL" 2>/dev/null
-  echo on > "$STATE"
+  if command -v omarchy-brightness-keyboard >/dev/null 2>&1; then
+    omarchy-brightness-keyboard --no-osd restore >/dev/null 2>&1 || true
+  fi
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    omarchy-shell -q battery screen on >/dev/null 2>&1 || true
+    omarchy-shell -q lock wake >/dev/null 2>&1 || true
+  fi
   log "on mode=$MODE brightness=$val"
-fi
+}
+
+cur=$(read_int "$BL")
+case "$MODE" in
+  off)
+    if [ "$cur" -gt 0 ]; then
+      turn_off "$cur"
+    else
+      echo off > "$STATE"
+      log "off (already off)"
+    fi
+    ;;
+  on)
+    if [ "$cur" -gt 0 ]; then
+      # Already lit (e.g. lock screen wake), just sync state/profile/kbd.
+      echo on > "$STATE"
+      rm -f "$OFF_TS"
+      if [ -f "$SAVED_PROF" ] && command -v powerprofilesctl >/dev/null 2>&1; then
+        prev=$(cat "$SAVED_PROF" 2>/dev/null || echo balanced)
+        powerprofilesctl apply-temp "$prev" >/dev/null 2>&1 || true
+        rm -f "$SAVED_PROF"
+      fi
+      if command -v omarchy-brightness-keyboard >/dev/null 2>&1; then
+        omarchy-brightness-keyboard --no-osd restore >/dev/null 2>&1 || true
+      fi
+      if command -v omarchy-shell >/dev/null 2>&1; then
+        omarchy-shell -q lock wake >/dev/null 2>&1 || true
+      fi
+      log "on mode=$MODE (already on)"
+    else
+      turn_on "$cur"
+    fi
+    ;;
+  toggle)
+    if [ "$cur" -gt 0 ]; then
+      turn_off "$cur"
+    else
+      turn_on "$cur"
+    fi
+    ;;
+esac
