@@ -24,6 +24,7 @@
 #include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -1408,6 +1409,258 @@ static size_t write_f32_to_hal(FmqQueue *dataq, const float *f32, size_t frames,
     return (fmq_write_bytes(dataq, tmp, out_bytes) == 0) ? out_bytes : 0;
 }
 
+/* ---- 10-Band Peaking Biquad Graphic EQ + Anti-Leveler Loudness Guard + Control Port (:4717) ---- */
+#define EQ_BANDS 10
+#define EQ_CONF_PATH "/data/local/omarchy/audio/eq.conf"
+static const double kEqFreqs[EQ_BANDS] = { 31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0 };
+
+typedef struct {
+    double b0, b1, b2, a1, a2;
+    double z1[2], z2[2]; /* L/R transposed direct form II state */
+    int active;
+} BiquadBand;
+
+typedef struct {
+    pthread_mutex_t mu;
+    int dolby_en;       /* 1=Dolby Atmos ON, 0=bypass */
+    int leveler_en;     /* 0=linear low-volume (anti-leveler active), 1=full Dolby Volume Leveler boost */
+    float gain_db;      /* output trim -12.0 .. +6.0 dB */
+    char preset[32];    /* flat, bass, vocal, cinema, night, rock, custom */
+    float bands[EQ_BANDS]; /* -12.0 .. +12.0 dB */
+    BiquadBand bq[EQ_BANDS];
+    int any_band_active;
+    float gain_lin;
+    double level_smooth; /* smoothed anti-leveler attenuation factor (0.02..1.0) */
+    int sr;
+    int dirty;
+} AudioDspState;
+
+static AudioDspState g_dsp;
+
+static void dsp_recompute_locked(AudioDspState *s) {
+    double sr = (s->sr > 0) ? (double)s->sr : 48000.0;
+    s->any_band_active = 0;
+    s->gain_lin = powf(10.0f, s->gain_db / 20.0f);
+    for (int i = 0; i < EQ_BANDS; i++) {
+        double g = (double)s->bands[i];
+        if (fabs(g) < 0.05) {
+            s->bq[i].active = 0;
+            continue;
+        }
+        s->bq[i].active = 1;
+        s->any_band_active = 1;
+        double A = pow(10.0, g / 40.0);
+        double w0 = 2.0 * M_PI * kEqFreqs[i] / sr;
+        double cw = cos(w0), sw = sin(w0);
+        double Q = 1.41;
+        double alpha = sw / (2.0 * Q);
+        double b0 = 1.0 + alpha * A;
+        double b1 = -2.0 * cw;
+        double b2 = 1.0 - alpha * A;
+        double a0 = 1.0 + alpha / A;
+        double a1 = -2.0 * cw;
+        double a2 = 1.0 - alpha / A;
+        s->bq[i].b0 = b0 / a0;
+        s->bq[i].b1 = b1 / a0;
+        s->bq[i].b2 = b2 / a0;
+        s->bq[i].a1 = a1 / a0;
+        s->bq[i].a2 = a2 / a0;
+    }
+    s->dirty = 0;
+}
+
+static void dsp_save_locked(const AudioDspState *s) {
+    FILE *f = fopen(EQ_CONF_PATH, "w");
+    if (!f) return;
+    fprintf(f, "dolby=%d\nleveler=%d\ngain=%.2f\npreset=%s\nbands=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f\n",
+            s->dolby_en, s->leveler_en, s->gain_db, s->preset,
+            s->bands[0], s->bands[1], s->bands[2], s->bands[3], s->bands[4],
+            s->bands[5], s->bands[6], s->bands[7], s->bands[8], s->bands[9]);
+    fclose(f);
+}
+
+static void dsp_parse_kv_locked(AudioDspState *s, char *line) {
+    char *saveptr = NULL;
+    for (char *tok = strtok_r(line, " \t\r\n", &saveptr); tok; tok = strtok_r(NULL, " \t\r\n", &saveptr)) {
+        char *eq = strchr(tok, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const char *k = tok, *v = eq + 1;
+        if (strcmp(k, "dolby") == 0) {
+            s->dolby_en = atoi(v) ? 1 : 0;
+        } else if (strcmp(k, "leveler") == 0) {
+            s->leveler_en = atoi(v) ? 1 : 0;
+        } else if (strcmp(k, "gain") == 0) {
+            float g = (float)atof(v);
+            if (g < -12.0f) g = -12.0f;
+            if (g > 6.0f) g = 6.0f;
+            s->gain_db = g;
+        } else if (strcmp(k, "preset") == 0) {
+            snprintf(s->preset, sizeof(s->preset), "%s", v);
+        } else if (strcmp(k, "bands") == 0) {
+            float tmp[EQ_BANDS];
+            int n = sscanf(v, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f",
+                           &tmp[0], &tmp[1], &tmp[2], &tmp[3], &tmp[4],
+                           &tmp[5], &tmp[6], &tmp[7], &tmp[8], &tmp[9]);
+            if (n == EQ_BANDS) {
+                for (int i = 0; i < EQ_BANDS; i++) {
+                    if (tmp[i] < -12.0f) tmp[i] = -12.0f;
+                    if (tmp[i] > 12.0f) tmp[i] = 12.0f;
+                    s->bands[i] = tmp[i];
+                }
+            }
+        }
+    }
+    s->dirty = 1;
+    dsp_recompute_locked(s);
+}
+
+static void dsp_init(AudioDspState *s, int sr, int default_dolby) {
+    memset(s, 0, sizeof(*s));
+    pthread_mutex_init(&s->mu, NULL);
+    s->dolby_en = default_dolby ? 1 : 0;
+    s->leveler_en = 0; /* default OFF so low PipeWire volumes stay genuinely quiet */
+    s->gain_db = 0.0f;
+    snprintf(s->preset, sizeof(s->preset), "flat");
+    s->level_smooth = 1.0;
+    s->sr = sr > 0 ? sr : 48000;
+    FILE *f = fopen(EQ_CONF_PATH, "r");
+    if (f) {
+        char buf[256];
+        while (fgets(buf, sizeof(buf), f)) dsp_parse_kv_locked(s, buf);
+        fclose(f);
+    }
+    dsp_recompute_locked(s);
+}
+
+static void dsp_reset_filter_state(AudioDspState *s) {
+    pthread_mutex_lock(&s->mu);
+    for (int i = 0; i < EQ_BANDS; i++) {
+        s->bq[i].z1[0] = s->bq[i].z1[1] = 0.0;
+        s->bq[i].z2[0] = s->bq[i].z2[1] = 0.0;
+    }
+    s->level_smooth = 1.0;
+    pthread_mutex_unlock(&s->mu);
+}
+
+static void dsp_format_json_locked(const AudioDspState *s, char *out, size_t out_sz) {
+    snprintf(out, out_sz,
+             "{\"dolby\":%d,\"leveler\":%d,\"gain\":%.2f,\"preset\":\"%s\","
+             "\"bands\":[%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f]}\n",
+             s->dolby_en, s->leveler_en, s->gain_db, s->preset,
+             s->bands[0], s->bands[1], s->bands[2], s->bands[3], s->bands[4],
+             s->bands[5], s->bands[6], s->bands[7], s->bands[8], s->bands[9]);
+}
+
+static void *dsp_ctrl_thread(void *arg) {
+    int ctrl_port = (int)(intptr_t)arg;
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    if (srv < 0) return NULL;
+    int opt = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((uint16_t)ctrl_port);
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, 8) != 0) {
+        close(srv);
+        return NULL;
+    }
+    fprintf(stderr, "o3_aidl_audio_sink: EQ/Dolby control READY on 127.0.0.1:%d\n", ctrl_port);
+    while (g_running) {
+        int cli = accept(srv, NULL, NULL);
+        if (cli < 0) continue;
+        struct timeval tv = { 1, 0 };
+        setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        char req[512];
+        ssize_t n = recv(cli, req, sizeof(req) - 1, 0);
+        if (n > 0) {
+            req[n] = '\0';
+            char resp[512];
+            pthread_mutex_lock(&g_dsp.mu);
+            if (strncmp(req, "SET ", 4) == 0) {
+                dsp_parse_kv_locked(&g_dsp, req + 4);
+                dsp_save_locked(&g_dsp);
+            }
+            dsp_format_json_locked(&g_dsp, resp, sizeof(resp));
+            pthread_mutex_unlock(&g_dsp.mu);
+            send(cli, resp, strlen(resp), 0);
+        }
+        close(cli);
+    }
+    close(srv);
+    return NULL;
+}
+
+/* Apply anti-leveler loudness guard (when leveler==0) + 10-band biquad EQ + output trim */
+static void dsp_post_process(AudioDspState *s, const float *dry_in, float *buf, size_t frames, int dolby_ran) {
+    pthread_mutex_lock(&s->mu);
+    int do_guard = (dolby_ran && !s->leveler_en);
+    int do_eq = s->any_band_active;
+    float gain_lin = s->gain_lin;
+
+    /* 1. Anti-Leveler Loudness Guard: prevents Dolby Volume Leveler (dvle=1) from blasting quiet PipeWire volumes */
+    if (do_guard && frames > 0) {
+        double in2 = 0.0, out2 = 0.0;
+        for (size_t i = 0; i < frames * 2; i++) {
+            double a = (double)dry_in[i];
+            double b = (double)buf[i];
+            in2 += a * a;
+            out2 += b * b;
+        }
+        double in_rms  = sqrt(in2  / (double)(frames * 2));
+        double out_rms = sqrt(out2 / (double)(frames * 2));
+        double target = 1.0;
+        if (out_rms > 1e-6 && out_rms > in_rms * 1.12) {
+            target = (in_rms * 1.12) / out_rms;
+            if (target < 0.015) target = 0.015;
+            if (target > 1.0) target = 1.0;
+        }
+        /* Fast attack (down), smooth release (up) to avoid pumping */
+        double alpha = (target < s->level_smooth) ? 0.45 : 0.08;
+        s->level_smooth += alpha * (target - s->level_smooth);
+        gain_lin *= (float)s->level_smooth;
+    }
+
+    /* 2. 10-band Peaking Biquad EQ (stereo) */
+    if (do_eq) {
+        for (int b = 0; b < EQ_BANDS; b++) {
+            if (!s->bq[b].active) continue;
+            BiquadBand *q = &s->bq[b];
+            double b0 = q->b0, b1 = q->b1, b2 = q->b2, a1 = q->a1, a2 = q->a2;
+            double z1L = q->z1[0], z2L = q->z2[0];
+            double z1R = q->z1[1], z2R = q->z2[1];
+            for (size_t i = 0; i < frames; i++) {
+                double xL = (double)buf[i * 2];
+                double yL = b0 * xL + z1L;
+                z1L = b1 * xL - a1 * yL + z2L;
+                z2L = b2 * xL - a2 * yL;
+                buf[i * 2] = (float)yL;
+
+                double xR = (double)buf[i * 2 + 1];
+                double yR = b0 * xR + z1R;
+                z1R = b1 * xR - a1 * yR + z2R;
+                z2R = b2 * xR - a2 * yR;
+                buf[i * 2 + 1] = (float)yR;
+            }
+            q->z1[0] = z1L; q->z2[0] = z2L;
+            q->z1[1] = z1R; q->z2[1] = z2R;
+        }
+    }
+
+    /* 3. Gain + gentle soft-clipper above 0.95 */
+    if (fabsf(gain_lin - 1.0f) > 0.001f || do_eq) {
+        for (size_t i = 0; i < frames * 2; i++) {
+            float v = buf[i] * gain_lin;
+            if (v > 0.95f) v = 0.95f + 0.05f * tanhf((v - 0.95f) / 0.05f);
+            else if (v < -0.95f) v = -0.95f + 0.05f * tanhf((v + 0.95f) / 0.05f);
+            buf[i] = v;
+        }
+    }
+    pthread_mutex_unlock(&s->mu);
+}
+
 /* Convert stereo S16LE input to HAL stream format (V5 PcmType: 1=INT_16_BIT, 2=INT_32_BIT, 4=FLOAT_32_BIT) */
 static size_t convert_and_write_pcm(FmqQueue *dataq, const int16_t *s16, size_t frames, int8_t pcm_type, int32_t frame_bytes) {
     if (pcm_type == 1 && frame_bytes == 4) {
@@ -1628,6 +1881,7 @@ int main(int argc, char **argv) {
     if (mode_dolby) {
         dolby_init(&dolby, sr, buf_frames > 0 ? buf_frames : opt_frames);
     }
+    dsp_init(&g_dsp, sr, dolby.active ? 1 : 0);
 
     if (mode_test) {
         if (dolby.active) dolby_command(&dolby, 0 /* START */);
@@ -1699,6 +1953,10 @@ int main(int argc, char **argv) {
             port, mix_info.port_id, sr, pcm_type, frame_bytes, (long long)buf_frames,
             mode_s32 ? "s32le" : "s16le", dolby.active ? "ON(DAX3)" : "OFF");
 
+    pthread_t ctrl_tid;
+    pthread_create(&ctrl_tid, NULL, dsp_ctrl_thread, (void *)(intptr_t)(port + 3)); /* 4714 + 3 = 4717 */
+    pthread_detach(ctrl_tid);
+
     size_t in_fb = mode_s32 ? 8 : 4;
     size_t max_burst = (dataq.ring_bytes / (size_t)(frame_bytes > 0 ? frame_bytes : 8)) * in_fb;
     size_t want_bytes = (size_t)buf_frames * in_fb;
@@ -1720,6 +1978,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "o3_aidl_audio_sink: client connected\n");
 
         int started = 0;
+        dsp_reset_filter_state(&g_dsp);
         size_t carry = 0;
         size_t drop_thresh = want_bytes * 4; /* hard ~40ms latency cap! */
         size_t total_dropped = 0;
@@ -1774,28 +2033,22 @@ int main(int argc, char **argv) {
                     usleep(1000);
                 }
                 size_t wb = 0;
-                if (dolby.active) {
-                    size_t nf = frames > 2048 ? 2048 : frames;
-                    if (mode_s32) {
-                        const int32_t *src = (const int32_t *)buf;
-                        for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)((double)src[i] / 2147483648.0);
-                    } else {
-                        const int16_t *src = (const int16_t *)buf;
-                        for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)src[i] / 32768.0f;
-                    }
-                    dolby_process_f32(&dolby, dap_in, dap_out, nf);
-                    wb = write_f32_to_hal(&dataq, dap_out, nf, pcm_type, frame_bytes);
-                } else if (mode_s32 && pcm_type == 2 && frame_bytes == 8) {
-                    size_t nbytes = frames * 8;
-                    if (fmq_write_bytes(&dataq, buf, nbytes) == 0) wb = nbytes;
-                } else if (mode_s32 && pcm_type == 4 && frame_bytes == 8) {
-                    size_t nf = frames > 2048 ? 2048 : frames;
+                size_t nf = frames > 2048 ? 2048 : frames;
+                if (mode_s32) {
                     const int32_t *src = (const int32_t *)buf;
                     for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)((double)src[i] / 2147483648.0);
-                    if (fmq_write_bytes(&dataq, dap_in, nf * 8) == 0) wb = nf * 8;
                 } else {
-                    wb = convert_and_write_pcm(&dataq, (const int16_t *)buf, frames, pcm_type, frame_bytes);
+                    const int16_t *src = (const int16_t *)buf;
+                    for (size_t i = 0; i < nf * 2; i++) dap_in[i] = (float)src[i] / 32768.0f;
                 }
+                int use_dolby = (dolby.active && g_dsp.dolby_en);
+                if (use_dolby) {
+                    dolby_process_f32(&dolby, dap_in, dap_out, nf);
+                } else {
+                    memcpy(dap_out, dap_in, nf * 8);
+                }
+                dsp_post_process(&g_dsp, dap_in, dap_out, nf, use_dolby);
+                wb = write_f32_to_hal(&dataq, dap_out, nf, pcm_type, frame_bytes);
                 if (wb > 0) {
                     int brc = send_hal_cmd(&cmdq, &repq, 3 /* BURST */, (int32_t)wb, &rep);
                     if (brc != 0) {

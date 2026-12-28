@@ -38,7 +38,7 @@ STAGE="/data/local/tmp/o3_upd"
 "${ADB[@]}" shell "su -c 'rm -rf $STAGE && mkdir -p $STAGE/scripts $STAGE/plugins $STAGE/ai/skills/o3-gpu-compute $STAGE/ai/skills/o3-tablet-ops $STAGE/hypr $STAGE/host && chown -R shell:shell $STAGE && chmod -R 755 $STAGE'"
 
 for f in o3-native o3-hypr-launch o3-exit o3-drm-session \
-         o3-powerd powerprofilesctl flclash \
+         o3-powerd o3-dolby powerprofilesctl flclash \
          o3-screen-toggle o3-lid-watch o3-idle-guard \
          o3-auto-brightness o3-fast-charge o3-start-owed \
          o3-kbd-backlight omarchy-brightness-keyboard omarchy-brightness-display \
@@ -59,7 +59,7 @@ for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl
   [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "$STAGE/host/${rel##*/}" >/dev/null
 done
 
-for pl in o3.android o3.camera; do
+for pl in o3.android o3.camera o3.dolby; do
   if [ -d "$ROOT/scripts/plugins/$pl" ]; then
     "${ADB[@]}" shell "su -c 'mkdir -p $STAGE/plugins/$pl && chown shell:shell $STAGE/plugins/$pl'" >/dev/null
     "${ADB[@]}" push "$ROOT/scripts/plugins/$pl/manifest.json" "$STAGE/plugins/$pl/manifest.json" >/dev/null
@@ -142,7 +142,7 @@ inst() {
   [ -n "$owner" ] && chown "$owner" "$dst"
 }
 
-for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd powerprofilesctl flclash \
+for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
@@ -161,7 +161,7 @@ for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed o3-audio-brid
 done
 inst "$STAGE/scripts/o3-switch-android.desktop" "$R/home/droid/.local/share/applications/o3-switch-android.desktop" 644 "1000:982"
 
-for pl in o3.android o3.camera; do
+for pl in o3.android o3.camera o3.dolby; do
   if [ -d "$STAGE/plugins/$pl" ]; then
     mkdir -p "$R/home/droid/.config/omarchy/plugins/$pl"
     inst "$STAGE/plugins/$pl/manifest.json" "$R/home/droid/.config/omarchy/plugins/$pl/manifest.json" 644 "1000:982"

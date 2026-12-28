@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.dolby",
+  "name": "Dolby Atmos & EQ",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Dolby Atmos (DAX3) toggle, low-volume loudness guard, and 10-band Graphic EQ pinned to the top bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dolby EQ",
+    "description": "Dolby Atmos & 10-band Graphic EQ",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

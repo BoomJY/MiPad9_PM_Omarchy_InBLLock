@@ -32,7 +32,7 @@ Invoke-Adb shell "su -c 'rm -rf $STAGE && mkdir -p $STAGE/scripts $STAGE/plugins
 
 $scriptFiles = @(
   "o3-native", "o3-hypr-launch", "o3-exit", "o3-drm-session",
-  "o3-powerd", "powerprofilesctl", "flclash",
+  "o3-powerd", "o3-dolby", "powerprofilesctl", "flclash",
   "o3-screen-toggle", "o3-lid-watch", "o3-idle-guard",
   "o3-auto-brightness", "o3-fast-charge", "o3-start-owed",
   "o3-kbd-backlight", "omarchy-brightness-keyboard", "omarchy-brightness-display",
@@ -69,7 +69,7 @@ foreach ($item in $preHost) {
 }
 
 # Plugins
-foreach ($pl in @("o3.android", "o3.camera")) {
+foreach ($pl in @("o3.android", "o3.camera", "o3.dolby")) {
   $pd = Join-Path $ROOT "scripts\plugins\$pl"
   if (Test-Path $pd) {
     Invoke-Adb shell "su -c 'mkdir -p $STAGE/plugins/$pl && chown shell:shell $STAGE/plugins/$pl'" | Out-Null
@@ -161,7 +161,7 @@ inst() {
 }
 
 # 3. Rootfs o3-* scripts & bridges
-for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd powerprofilesctl flclash \
+for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
@@ -181,7 +181,7 @@ done
 inst "$STAGE/scripts/o3-switch-android.desktop" "$R/home/droid/.local/share/applications/o3-switch-android.desktop" 644 "1000:982"
 
 # 4. Omarchy o3.* bar plugins
-for pl in o3.android o3.camera; do
+for pl in o3.android o3.camera o3.dolby; do
   if [ -d "$STAGE/plugins/$pl" ]; then
     mkdir -p "$R/home/droid/.config/omarchy/plugins/$pl"
     inst "$STAGE/plugins/$pl/manifest.json" "$R/home/droid/.config/omarchy/plugins/$pl/manifest.json" 644 "1000:982"

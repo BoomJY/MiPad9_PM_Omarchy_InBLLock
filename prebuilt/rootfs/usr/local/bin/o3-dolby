@@ -1,0 +1,64 @@
+#!/usr/bin/python3
+"""o3-dolby — Control Dolby Atmos (DAX3), Anti-Leveler, and 10-band Graphic EQ on 127.0.0.1:4717."""
+import json
+import socket
+import sys
+
+HOST = "127.0.0.1"
+PORT = 4717
+
+PRESETS = {
+    "flat":   [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "bass":   [5.0, 4.5, 3.0, 1.5, 0.0, 0.0, 0.5, 1.0, 1.5, 1.0],
+    "vocal":  [-1.5, -1.0, 0.0, 1.5, 3.0, 4.0, 3.5, 2.0, 0.5, 0.0],
+    "cinema": [3.5, 2.5, 1.0, 0.0, 1.0, 2.0, 1.5, 2.0, 3.0, 2.5],
+    "night":  [-4.0, -3.0, -1.5, 0.0, 1.5, 2.0, 1.0, -1.0, -2.5, -3.5],
+    "rock":   [3.5, 2.5, 1.0, -0.5, -1.0, 0.5, 2.0, 3.0, 3.5, 2.5],
+}
+
+
+def send_cmd(cmd: str) -> str:
+    with socket.create_connection((HOST, PORT), timeout=1.5) as s:
+        s.sendall((cmd.strip() + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            data = s.recv(1024)
+            if not data:
+                break
+            chunks.append(data)
+            if b"\n" in data:
+                break
+        return b"".join(chunks).decode("utf-8", errors="replace").strip()
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args or args[0] == "get":
+        print(send_cmd("GET"))
+        return 0
+    if args[0] == "preset" and len(args) >= 2:
+        name = args[1].lower()
+        if name not in PRESETS:
+            print(f"Unknown preset: {name} (choices: {', '.join(PRESETS)})", file=sys.stderr)
+            return 2
+        bands = ",".join(f"{v:.1f}" for v in PRESETS[name])
+        extra = " gain=-3.0" if name == "night" else " gain=0.0"
+        print(send_cmd(f"SET preset={name} bands={bands}{extra}"))
+        return 0
+    if args[0] == "reset":
+        bands = ",".join("0.0" for _ in range(10))
+        print(send_cmd(f"SET dolby=1 leveler=0 gain=0.0 preset=flat bands={bands}"))
+        return 0
+    if args[0] == "set" and len(args) >= 2:
+        print(send_cmd("SET " + " ".join(args[1:])))
+        return 0
+    print("Usage: o3-dolby [get | reset | preset <flat|bass|vocal|cinema|night|rock> | set key=val ...]", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print(json.dumps({"error": str(e)}))
+        sys.exit(1)

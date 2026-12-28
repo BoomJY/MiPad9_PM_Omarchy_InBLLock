@@ -88,6 +88,7 @@ Invoke-Adb push "$ROOT\scripts\o3-exit" /data/local/tmp/o3-exit
 Invoke-Adb push "$ROOT\scripts\o3-switch-android.desktop" /data/local/tmp/o3-switch-android.desktop
 Invoke-Adb push "$ROOT\scripts\o3-drm-session" /data/local/tmp/o3-drm-session
 Invoke-Adb push "$ROOT\scripts\o3-powerd" /data/local/tmp/o3-powerd
+Invoke-Adb push "$ROOT\scripts\o3-dolby" /data/local/tmp/o3-dolby
 Invoke-Adb push "$ROOT\scripts\powerprofilesctl" /data/local/tmp/powerprofilesctl
 Invoke-Adb push "$ROOT\scripts\o3-screen-toggle" /data/local/tmp/o3-screen-toggle
 Invoke-Adb push "$ROOT\scripts\o3-lid-watch" /data/local/tmp/o3-lid-watch
@@ -146,6 +147,8 @@ mv /data/local/tmp/o3-hypr-launch "$R/usr/local/bin/o3-hypr-launch"
 mv /data/local/tmp/o3-exit "$R/usr/local/bin/o3-exit"
 mv /data/local/tmp/o3-drm-session "$R/usr/local/bin/o3-drm-session"
 mv /data/local/tmp/o3-powerd "$R/usr/local/bin/o3-powerd"
+mv /data/local/tmp/o3-dolby "$R/usr/local/bin/o3-dolby"
+chmod 755 "$R/usr/local/bin/o3-dolby"
 mv /data/local/tmp/powerprofilesctl "$R/usr/local/bin/powerprofilesctl"
 mv /data/local/tmp/flclash "$R/usr/local/bin/flclash"
 chmod 755 "$R/usr/local/bin/o3-hypr-launch" "$R/usr/local/bin/o3-exit" "$R/usr/local/bin/o3-drm-session" "$R/usr/local/bin/o3-powerd" "$R/usr/local/bin/powerprofilesctl" "$R/usr/local/bin/flclash"
@@ -182,7 +185,7 @@ chroot "$R" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
 CFG="$R/home/droid/.config/omarchy/shell.json"
 if [ -f "$CFG" ]; then
   cp -a "$CFG" "${CFG}.bak-release" 2>/dev/null || true
-  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; r=[x for x in r if x.get("id")!="o3.proxy"]; any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
+  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; r=[x for x in r if x.get("id")!="o3.proxy"]; any(x.get("id")=="o3.dolby" for x in r) or r.insert(next((i+1 for i,x in enumerate(r) if x.get("id")=="omarchy.audio"), len(r)), {"id":"o3.dolby"}); any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
   chown system:982 "$CFG"
   chmod 600 "$CFG"
 fi
@@ -204,7 +207,7 @@ done
 $tmpSh = "$env:TEMP\_o3_setup.sh"
 [IO.File]::WriteAllText($tmpSh, $remoteSetup, [Text.Encoding]::ASCII)
 
-foreach ($p in @("o3.android", "o3.camera")) {
+foreach ($p in @("o3.android", "o3.camera", "o3.dolby")) {
   Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
   Invoke-Adb push "$ROOT\scripts\plugins\$p\manifest.json" "/data/local/tmp/${p}_manifest.json"
   Invoke-Adb push "$ROOT\scripts\plugins\$p\BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"

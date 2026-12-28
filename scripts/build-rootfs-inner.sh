@@ -311,7 +311,7 @@ fi
 
 # Release scripts/ ALWAYS overlay last as single source of truth
 if [ -d "$SCRIPTS_DIR" ]; then
-  for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd powerprofilesctl flclash \
+  for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
            o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
            o3-launch-shell o3-shell-restart o3-venus.sh; do
     [ -f "$SCRIPTS_DIR/$f" ] || continue
@@ -326,7 +326,7 @@ if [ -d "$SCRIPTS_DIR" ]; then
     install -m 755 "$SCRIPTS_DIR/$f" "/usr/bin/$f"
     sed -i 's/\r$//' "/usr/bin/$f"
   done
-  for p in o3.android o3.camera; do
+  for p in o3.android o3.camera o3.dolby; do
     if [ -d "$SCRIPTS_DIR/plugins/$p" ]; then
       mkdir -p "/home/droid/.config/omarchy/plugins/$p"
       cp -a "$SCRIPTS_DIR/plugins/$p/." "/home/droid/.config/omarchy/plugins/$p/"
@@ -397,6 +397,9 @@ bar = d.setdefault('bar', {})
 layout = bar.setdefault('layout', {})
 right = layout.setdefault('right', [])
 right = [x for x in right if x.get('id') not in ('o3.proxy',)]
+if not any(x.get('id') == 'o3.dolby' for x in right):
+    idx = next((i + 1 for i, x in enumerate(right) if x.get('id') == 'omarchy.audio'), len(right))
+    right.insert(idx, {'id': 'o3.dolby'})
 if not any(x.get('id') == 'o3.android' for x in right):
     idx = next((i for i, x in enumerate(right) if x.get('id') == 'omarchy.power'), len(right))
     right.insert(idx, {'id': 'o3.android'})
