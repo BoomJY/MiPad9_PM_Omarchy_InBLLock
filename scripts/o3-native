@@ -146,7 +146,7 @@ audio_start() {
   # Ensure audioserver stays stopped so primary output (port 19) is free
   setprop ctl.stop audioserver 2>/dev/null || true
   sleep 0.5
-  nohup "$AUDIO_BIN" --ports 19:1 --s32 --frames 480 4714 > "$AUDIO_LOG" 2>&1 </dev/null &
+  nohup "$AUDIO_BIN" --ports 19:1 --s32 --frames 960 4714 > "$AUDIO_LOG" 2>&1 </dev/null &
   echo $! > "$AUDIO_PID"
   sleep 2
   if kill -0 "$(cat "$AUDIO_PID")" 2>/dev/null; then

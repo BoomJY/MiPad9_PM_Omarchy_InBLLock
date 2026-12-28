@@ -102,14 +102,14 @@ class AudioPipeline:
                 "--rate=48000",
                 "--channels=2",
                 "--latency-msec=20",
-                "--process-time-msec=10",
+                "--process-time-msec=20",
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
         self.socat = subprocess.Popen(
-            ["socat", "-b", "3840", "-u", "STDIN", "TCP:127.0.0.1:4714,nodelay"],
+            ["socat", "-b", "7680", "-u", "STDIN", "TCP:127.0.0.1:4714,nodelay"],
             stdin=self.parec.stdout,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
