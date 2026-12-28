@@ -368,7 +368,6 @@ OPENAI_API_KEY=local
 EOF
 
 cat > /home/droid/.config/chromium-flags.conf <<'EOF'
---no-sandbox
 --ozone-platform=wayland
 --ozone-platform-hint=wayland
 --enable-wayland-ime
@@ -377,7 +376,8 @@ cat > /home/droid/.config/chromium-flags.conf <<'EOF'
 --ignore-gpu-blocklist
 --use-gl=angle
 --use-angle=gles-egl
---enable-gpu-rasterization
+--disable-gpu-compositing
+--disable-gpu-rasterization
 --disable-features=Vulkan
 --enable-smooth-scrolling
 --enable-features=WebRtcPipeWireCamera
