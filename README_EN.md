@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.5-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.0.6-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-MIT-9ece6a?style=for-the-badge)](LICENSE)
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.5.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.5**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
+1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.6.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.6**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
 2. Connect your temp-rooted tablet (Wi-Fi connected, `≥ 14 GB` free on `/data`) and run the installer. If `/data/local/omarchy/rootfs.img` is not yet present on the tablet, it automatically runs `build-rootfs` to build a clean, sanitized image directly on the tablet from official ArchLinuxARM + Omarchy mirrors (~15–35 min, zero prebuilt image download):
    ```powershell
    # Windows PowerShell

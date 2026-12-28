@@ -443,7 +443,7 @@ rm -rf /var/cache/pacman/pkg/* /var/log/* /var/tmp/* /tmp/* /home/droid/.cache \
 mkdir -p /var/log /var/tmp /tmp
 chmod 1777 /tmp /var/tmp
 cat > /etc/omarchy-clean-rootfs <<EOF
-omarchy-clean-rootfs v1.0.5 generated $(date -u +%Y-%m-%d)
+omarchy-clean-rootfs v1.0.6 generated $(date -u +%Y-%m-%d)
 Default login: droid / droid   (root: root)
 Change the default passwords if you expose SSH (port 2222) to untrusted networks.
 EOF
