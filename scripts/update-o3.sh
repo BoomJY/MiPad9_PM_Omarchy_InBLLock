@@ -193,8 +193,8 @@ json.dump(d, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
   chown 1000:982 "$R/home/droid/.config/omarchy/shell.json"
   chmod 600 "$R/home/droid/.config/omarchy/shell.json"
 fi
-# Ensure Android AID_INPUT (1004) group membership & /dev/shm 1777 for Chromium/OSK
-chroot "$R" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true' 2>/dev/null || true
+# Ensure Android AID_INPUT (1004), /dev/shm 1777, and region=global (full AI provider list; keeps CN mirrors/zh-CN)
+chroot "$R" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true; mkdir -p /etc/omarchy && printf "global\n" > /etc/omarchy/region' 2>/dev/null || true
 
 if [ -f "$STAGE/ai/AGENTS.md" ]; then
   DST="$R/home/droid/.config/opencode/AGENTS.md"

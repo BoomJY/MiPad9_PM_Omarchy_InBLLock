@@ -190,7 +190,7 @@ if [ -f "$CFG" ]; then
   chmod 600 "$CFG"
 fi
 chroot "$R" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
-chroot "$R" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true' 2>/dev/null || true
+chroot "$R" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true; mkdir -p /etc/omarchy && printf "global\n" > /etc/omarchy/region' 2>/dev/null || true
 
 # Host-side prebuilt bridge binaries
 mkdir -p "$B/audio" "$B/bluetooth" "$B/camera" "$B/fingerprint" "$B/sensors"

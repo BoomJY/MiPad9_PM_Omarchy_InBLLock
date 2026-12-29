@@ -206,7 +206,7 @@ echo "=== [5/6] Patching shell.json (o3.android, remove o3.proxy) ==="
     chmod 600 \"\$CFG\"
   fi
   chroot \"\$R\" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
-  chroot \"\$R\" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true' 2>/dev/null || true
+  chroot \"\$R\" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true; mkdir -p /etc/omarchy && echo global > /etc/omarchy/region' 2>/dev/null || true
 '"
 
 echo "=== [6/6] Installing OmarchySwitch.apk (if Android is active) ==="
