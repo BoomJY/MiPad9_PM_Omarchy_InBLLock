@@ -26,8 +26,11 @@ PUBLIC_PROFILES = ("performance", "balanced", "power-saver")
 PROFILES = {
     # Internal screen-off profile (apply-temp only; not persisted or shown in list).
     "standby": {
+        "sconfig": "-1",
         "gpu_policy": "0",
+        "gpu_min_freq": "119370000",
         "gpu_max_freq": "238740000",
+        "gpu_top_gov": "powersave",
         "gpu_polling_ms": "100",
         "wifi_ps": "on",
         "xres": {
@@ -71,8 +74,11 @@ PROFILES = {
     },
     # Usable on-screen power-saver: smooth reading/coding with tamed boost spikes.
     "power-saver": {
+        "sconfig": "-1",
         "gpu_policy": "0",
+        "gpu_min_freq": "119370000",
         "gpu_max_freq": "518400000",
+        "gpu_top_gov": "powersave",
         "gpu_polling_ms": "40",
         "wifi_ps": "on",
         "xres": {
@@ -116,8 +122,11 @@ PROFILES = {
     },
     # Daily 120Hz desktop & dev/trading: snappy 1-frame GPU ramp + crisp UI without wasteful prime-core IRQ spikes.
     "balanced": {
+        "sconfig": "20",
         "gpu_policy": "0",
+        "gpu_min_freq": "119370000",
         "gpu_max_freq": "1248000000",
+        "gpu_top_gov": "simple_ondemand",
         "gpu_polling_ms": "8",
         "wifi_ps": "off",
         "xres": {
@@ -161,9 +170,12 @@ PROFILES = {
     },
     # Full performance: compiling, backtests, heavy GPU/AI workloads.
     "performance": {
+        "sconfig": "9",
         "gpu_policy": "1",
+        "gpu_min_freq": "238740000",
         "gpu_max_freq": "1593600000",
-        "gpu_polling_ms": "10",
+        "gpu_top_gov": "performance",
+        "gpu_polling_ms": "5",
         "wifi_ps": "off",
         "xres": {
             "policy0": {
@@ -254,9 +266,15 @@ def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
         return False, f"profile {name} is temporary only (use apply-temp)"
     cfg = PROFILES[name]
     ok = 0
+    if "sconfig" in cfg and write_sysfs("/sys/class/thermal/thermal_message/sconfig", cfg["sconfig"]):
+        ok += 1
     if write_sysfs("/sys/class/devfreq/gpufreq_core/dynamic/policy_index", cfg["gpu_policy"]):
         ok += 1
+    if "gpu_min_freq" in cfg and write_sysfs("/sys/class/devfreq/gpufreq_core/min_freq", cfg["gpu_min_freq"]):
+        ok += 1
     if write_sysfs("/sys/class/devfreq/gpufreq_core/max_freq", cfg["gpu_max_freq"]):
+        ok += 1
+    if "gpu_top_gov" in cfg and write_sysfs("/sys/class/devfreq/gpufreq_top/governor", cfg["gpu_top_gov"]):
         ok += 1
     if write_sysfs("/sys/class/devfreq/gpufreq_core/polling_interval", cfg["gpu_polling_ms"]):
         ok += 1

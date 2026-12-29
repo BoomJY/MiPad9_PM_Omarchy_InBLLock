@@ -58,6 +58,19 @@ start() {
   mkdir -p "$BASE/sensors" "$R/run/o3-sensors"
   chown 0:1000 "$BASE/sensors" 2>/dev/null; chmod 775 "$BASE/sensors" 2>/dev/null
   mounted "$R/run/o3-sensors" || mount -o bind "$BASE/sensors" "$R/run/o3-sensors"
+  # Shared HyperOS storage:
+  #  1) ~/Games  -> /data/local/omarchy/games (native /data f2fs, full POSIX perms for PC games & Steam)
+  #  2) ~/HyperOS -> /data/media/0/Omarchy (visible in HyperOS File Manager as Internal Storage/Omarchy)
+  mkdir -p "$BASE/games" "$R/home/droid/Games"
+  chown 1000:100 "$BASE/games" "$R/home/droid/Games" 2>/dev/null
+  chmod 755 "$BASE/games" "$R/home/droid/Games" 2>/dev/null
+  mounted "$R/home/droid/Games" || mount -o bind "$BASE/games" "$R/home/droid/Games"
+  if [ -d /data/media/0 ]; then
+    mkdir -p /data/media/0/Omarchy "$R/home/droid/HyperOS"
+    chmod 777 /data/media/0/Omarchy 2>/dev/null
+    chown 1000:100 "$R/home/droid/HyperOS" 2>/dev/null
+    mounted "$R/home/droid/HyperOS" || mount -o bind /data/media/0/Omarchy "$R/home/droid/HyperOS"
+  fi
   mounted "$R/tmp"     || mount -t tmpfs tmpfs -o mode=1777,size=2g "$R/tmp"
   echo "container ready: $R"
   status
@@ -65,7 +78,7 @@ start() {
 
 stop() {
   gpu-stop >/dev/null 2>&1
-  for m in "$R/run/o3-sensors" "$R/run/o3-cam" "$R/run/o3-logs" "$R/run/venus" "$R/run" "$R/tmp" "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev"; do
+  for m in "$R/home/droid/HyperOS" "$R/home/droid/Games" "$R/run/o3-sensors" "$R/run/o3-cam" "$R/run/o3-logs" "$R/run/venus" "$R/run" "$R/tmp" "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev"; do
     mounted "$m" && umount -l "$m"
   done
   mounted "$R" && umount "$R"

@@ -13,7 +13,7 @@ This is **not** a standard bare-metal systemd Linux PC. Read these rules careful
 - **RAM**: ~15 GiB LPDDR6 shared with Android. Keep `MemAvailable` safe — OOM causes a hard Android reboot.
 - **Desktop**: Direct-DRM **Hyprland (v0.57+ Lua config)** + **Quickshell** (Omarchy Shell), launched inside a private mount namespace (`unshare -m`) by `/usr/local/bin/o3-drm-session` via Android host controller `/data/local/omarchy/o3-native`.
 - **No `systemd` / No PID namespace**: Android's GKI kernel has no PID namespaces, so `systemd` PID 1 cannot run. `systemctl`, `loginctl`, `systemd-run`, and `systemd-inhibit` are lightweight shims. Do **not** rely on `systemd` services, `journalctl`, or `systemd-logind`.
-- **Logs**: Session and bridge logs live in `/run/o3-logs/` (bind-mounted from host `/data/local/omarchy/logs/`).
+- **Logs & Shared Storage**: Session logs live in `/run/o3-logs/` (from host `/data/local/omarchy/logs/`). Host HyperOS storage is bind-mounted at `~/Games` (`/data/local/omarchy/games`, native `/data` f2fs with full POSIX permissions for PC games/Steam) and `~/HyperOS` (`/data/media/0/Omarchy`, visible in HyperOS File Manager).
 
 ---
 
@@ -41,7 +41,10 @@ This is **not** a standard bare-metal systemd Linux PC. Read these rules careful
    - To exit Omarchy cleanly back to HyperOS, run `/usr/local/bin/o3-exit` (or double-tap the top-bar orange `mi` **HyperOS** button; do not `kill -9 Hyprland` unless `o3-exit` fails).
 8. **Audio / Dolby Atmos & Smoothness Guardrails**:
    - `o3_aidl_audio_sink` runs on `127.0.0.1:4714` (`--ports 19:1 --s32 --frames 1920`, `NI=-16`) with native Dolby Atmos (`DAX3`, `dvle=0` via `IDms SLOT 103`) and live EQ/Dolby control on `127.0.0.1:4717` (`o3-dolby` CLI + top-bar `o3.dolby` panel). If `openOutputStream` returns `ex=-5` after a hard kill, restart `vendor.audio-hal-aidl` before restarting `o3_aidl_audio_sink`.
-   - `o3-powerd` keeps `gpufreq_core/polling_interval = 8 ms` in `balanced` and keeps `Hyprland` & `quickshell` at `NI = -8` for 120 Hz smoothness. Never leave CPU/GPU/DDR/NPU governors pinned to `performance` — keep `mi_thermald` and dynamic scaling active.
+   - `o3-powerd` keeps `gpufreq_core/polling_interval = 8 ms` and `gpufreq_top = simple_ondemand` with Xiaomi `mi_thermald` `sconfig = 20` in `balanced` (unblocking 4.36 GHz burst while idling cleanly), `sconfig = 9` + `gpufreq_top = performance` in `performance`, and `sconfig = -1` + `powersave` in `power-saver`/`standby`, while keeping `Hyprland` & `quickshell` at `NI = -8` for 120 Hz smoothness. Never disable `mi_thermald`.
+9. **Native PanVK (`/dev/mali0`) Isolation Guardrail**:
+   - If the side-by-side native Mali-G2 PanVK ICD (`/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json`) is installed, keep it **out** of default Vulkan `icd.d` search paths so the desktop stays on Venus.
+   - **NEVER run Chromium with ANGLE-Vulkan directly on PanVK** (`--use-angle=vulkan` + `VK_ICD_FILENAMES=panfrost_g2` triggers a Mali `GPU_S_BUS_FAULT` -> `acpu wdt fiq` hard reboot). Use `panvk-run` / `panvk-wine` / `panvk-borderless` only for isolated Vulkan/DXVK workloads and PC games.
 
 ---
 
