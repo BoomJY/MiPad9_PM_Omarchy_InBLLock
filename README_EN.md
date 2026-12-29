@@ -25,23 +25,10 @@
 
 ## 🎬 Intro Video
 
-**91 seconds, operated, recorded and narrated by the pixel robot "小O" (Xiao-O)**: desktop & workspaces, Mali GPU acceleration, O3 Control Center, floating touch keyboard, local AI, Steam / PanVK, and the safety rules.
+This video was produced end-to-end by the **OpenCode agent running on the Xiaomi Pad 9 Pro Max tablet** (小O): operating the live demos on-device, screen recording with desktop audio, plus narration, subtitles and post-production.
 
 <!-- Video attachment host: https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/issues/1 (do not delete, or the player below breaks) -->
 https://github.com/user-attachments/assets/7fa8ea5d-adf1-4e96-9e49-2fe821c55333
-
-| Time | Highlight |
-| --- | --- |
-| 00:00 | Intro: locked-BL Xiaomi Pad 9 Pro Max running full Arch Linux / Omarchy, 小O appears |
-| 00:12 | App menu → workspaces → `fastfetch` system summary |
-| 00:20 | GPU terminal: Venus + Zink, Vulkan 1.4 / OpenGL 4.4 / ES 3.2 |
-| 00:30 | O3 Control Center: 10-band EQ expand → Cinema → Flat → collapse |
-| 00:46 | Touch keyboard: docked / floating switch, typing `o3` + Enter |
-| 00:57 | Local AI panel (`o3.llm`): offline models with CPU / Mali GPU backends |
-| 01:06 | Steam (`o3.steam`) + PanVK preview runtime for native Linux games |
-| 01:14 | Safety notes: never toggle DPMS off, never reboot directly; exit via "Switch to HyperOS" |
-
-> Captured live on device with desktop audio; 小O's motion, speech bubbles, click ripples and first-person narration are added in post. 1080p download & Chinese subtitles: [`assets/media/`](assets/media/).
 
 ---
 
