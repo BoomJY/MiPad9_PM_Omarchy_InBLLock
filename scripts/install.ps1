@@ -185,11 +185,12 @@ chroot "$R" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
 CFG="$R/home/droid/.config/omarchy/shell.json"
 if [ -f "$CFG" ]; then
   cp -a "$CFG" "${CFG}.bak-release" 2>/dev/null || true
-  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; r=[x for x in r if x.get("id")!="o3.proxy"]; any(x.get("id")=="o3.dolby" for x in r) or r.insert(next((i+1 for i,x in enumerate(r) if x.get("id")=="omarchy.audio"), len(r)), {"id":"o3.dolby"}); any(x.get("id")=="o3.android" for x in r) or r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.android"}); d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
+  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; drop={"o3.proxy","o3.osk","o3.dolby","o3.camera","o3.android","o3.hub","omarchy.keyboard-layout","omarchy.microphone","omarchy.monitor"}; r=[x for x in r if x.get("id") not in drop]; r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.hub"}); d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
   chown system:982 "$CFG"
   chmod 600 "$CFG"
 fi
 chroot "$R" /usr/local/bin/o3-patch-omarchy >/dev/null 2>&1 || true
+chroot "$R" /bin/sh -c 'getent group aid_input >/dev/null 2>&1 || groupadd -g 1004 aid_input || true; usermod -aG aid_input droid || true; chmod 1777 /dev/shm || true' 2>/dev/null || true
 
 # Host-side prebuilt bridge binaries
 mkdir -p "$B/audio" "$B/bluetooth" "$B/camera" "$B/fingerprint" "$B/sensors"
@@ -207,7 +208,7 @@ done
 $tmpSh = "$env:TEMP\_o3_setup.sh"
 [IO.File]::WriteAllText($tmpSh, $remoteSetup, [Text.Encoding]::ASCII)
 
-foreach ($p in @("o3.android", "o3.camera", "o3.dolby")) {
+foreach ($p in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub")) {
   Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
   Invoke-Adb push "$ROOT\scripts\plugins\$p\manifest.json" "/data/local/tmp/${p}_manifest.json"
   Invoke-Adb push "$ROOT\scripts\plugins\$p\BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"

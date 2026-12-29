@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""o3-hub — Unified Control Center backend for Xiaomi Pad 9 Pro Max (XRING O3).
+
+Aggregates hardware status (power profile, screen brightness, auto-brightness,
+keyboard backlight, Dolby Atmos + 10-band EQ, front camera, touch OSK, SoC temp)
+in a single lightweight JSON call for the Quickshell `o3.hub` Control Center.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+BL_CUR = Path("/sys/class/backlight/panel0-backlight/brightness")
+BL_MAX = Path("/sys/class/backlight/panel0-backlight/max_brightness")
+CAM_ID = Path("/run/o3-cam/camera_id")
+CAM_SOCK = Path("/run/o3-cam/cam.sock")
+CAM_LOG = Path("/run/o3-logs/cam-bridge.log")
+KBD_STATE = Path.home() / ".local/state/o3/kbd-backlight"
+KBD_SYSFS = Path("/sys/class/nanodev/nanodev0/_version176x")
+
+
+def run_out(cmd, timeout=1.5) -> str:
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=timeout).strip()
+    except Exception:
+        return ""
+
+
+def read_int(path: Path, default: int = 0) -> int:
+    try:
+        s = path.read_text(encoding="utf-8", errors="ignore").strip()
+        return int(s) if s.lstrip("-").isdigit() else default
+    except OSError:
+        return default
+
+
+def get_brightness_pct() -> int:
+    cur = read_int(BL_CUR, 0)
+    mx = max(1, read_int(BL_MAX, 4095))
+    return max(0, min(100, round(cur * 100 / mx)))
+
+
+def set_brightness_pct(pct: int) -> None:
+    pct = max(2, min(100, int(pct)))
+    mx = max(1, read_int(BL_MAX, 4095))
+    val = max(20, round(mx * pct / 100))
+    try:
+        BL_CUR.write_text(str(val), encoding="utf-8")
+    except OSError:
+        subprocess.run(["brightnessctl", "-q", "set", f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def is_proc_running(pattern: str) -> bool:
+    r = subprocess.run(["pgrep", "-f", pattern], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return r.returncode == 0
+
+
+def get_soc_temp_c() -> int:
+    for p in Path("/sys/class/thermal").glob("thermal_zone*"):
+        try:
+            t = (p / "type").read_text(encoding="utf-8", errors="ignore").strip()
+            if t in ("soc-thermal", "cpu-ss-max", "board_sensor"):
+                v = int((p / "temp").read_text(encoding="utf-8", errors="ignore").strip())
+                return round(v / 1000) if v > 200 else v
+        except Exception:
+            pass
+    return 0
+
+
+def get_camera_status() -> dict:
+    res = "1920x1080"
+    try:
+        parts = CAM_ID.read_text(encoding="utf-8", errors="ignore").split()
+        if len(parts) >= 3:
+            res = f"{parts[1]}x{parts[2]}"
+    except OSError:
+        pass
+    ready = CAM_SOCK.exists() and is_proc_running("[o]3-pw-camera")
+    streaming = False
+    try:
+        if CAM_LOG.exists():
+            lines = CAM_LOG.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if lines and "streaming" in lines[-1]:
+                streaming = True
+    except OSError:
+        pass
+    return {"ready": ready, "streaming": streaming, "res": res}
+
+
+def get_dolby_status() -> dict:
+    out = run_out(["/usr/local/bin/o3-dolby", "get"], timeout=1.5)
+    if out:
+        try:
+            d = json.loads(out)
+            if isinstance(d, dict) and not d.get("error"):
+                return d
+        except Exception:
+            pass
+    return {"dolby": True, "leveler": False, "gain": 0.0, "preset": "flat", "bands": [0] * 10}
+
+
+def get_osk_status() -> dict:
+    out = run_out(["/usr/local/bin/o3-osk", "status-json"], timeout=1.0)
+    if out:
+        try:
+            return json.loads(out)
+        except Exception:
+            pass
+    return {"visible": False, "mode": "floating", "auto_popup": True, "fab_enabled": True, "float_x": 200, "float_y": 380}
+
+
+def get_status() -> dict:
+    profile = run_out(["/usr/local/bin/powerprofilesctl", "get"], timeout=1.0) or "balanced"
+    kbd_connected = False
+    try:
+        if KBD_SYSFS.exists():
+            kbd_connected = "Connected=[1]" in KBD_SYSFS.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        pass
+    kbd_pct = read_int(KBD_STATE, 50)
+    return {
+        "profile": profile,
+        "brightness": get_brightness_pct(),
+        "auto_brightness": is_proc_running("[o]3-auto-brightness"),
+        "kbd_connected": kbd_connected,
+        "kbd_backlight": max(0, min(100, kbd_pct)),
+        "soc_temp": get_soc_temp_c(),
+        "camera": get_camera_status(),
+        "dolby": get_dolby_status(),
+        "osk": get_osk_status(),
+    }
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args or args[0] == "status":
+        print(json.dumps(get_status(), ensure_ascii=False))
+        return 0
+
+    cmd = args[0]
+    if cmd == "set-profile" and len(args) >= 2:
+        subprocess.run(["/usr/local/bin/powerprofilesctl", "set", args[1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif cmd == "set-brightness" and len(args) >= 2:
+        set_brightness_pct(int(float(args[1])))
+    elif cmd == "toggle-auto-brightness":
+        if is_proc_running("[o]3-auto-brightness"):
+            subprocess.run(["pkill", "-f", "[o]3-auto-brightness"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            with open("/run/o3-logs/auto-brightness.log", "ab") as lf:
+                subprocess.Popen(["/usr/local/bin/o3-auto-brightness"], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True)
+    elif cmd == "set-kbd-backlight" and len(args) >= 2:
+        pct = max(0, min(100, int(float(args[1]))))
+        subprocess.run(["/usr/local/bin/o3-kbd-backlight", "--no-osd", "set", str(pct)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif cmd == "restart-camera":
+        subprocess.run(["pkill", "-f", "[o]3-pw-camera"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        w, h = "1920", "1080"
+        try:
+            parts = CAM_ID.read_text(encoding="utf-8", errors="ignore").split()
+            if len(parts) >= 3:
+                w, h = parts[1], parts[2]
+        except OSError:
+            pass
+        with open("/run/o3-logs/pw-camera.log", "ab") as lf:
+            subprocess.Popen(["/usr/local/bin/o3-pw-camera", "/run/o3-cam/cam.sock", w, h, "30"], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True)
+    elif cmd == "screen-off":
+        subprocess.Popen(["/home/droid/.local/bin/o3-screen-toggle"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return 0
+    elif cmd == "exit-android":
+        subprocess.Popen(["/usr/local/bin/o3-exit"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return 0
+    else:
+        print(f"Unknown command: {cmd}", file=sys.stderr)
+        return 1
+
+    print(json.dumps(get_status(), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

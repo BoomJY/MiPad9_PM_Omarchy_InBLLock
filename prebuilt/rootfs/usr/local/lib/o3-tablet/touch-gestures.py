@@ -20,7 +20,7 @@ import time
 import evdev
 from evdev import ecodes
 
-TARGET_DEVICE_NAME = "Crosvm Virtio Multitouch Touchscreen 0"
+TARGET_DEVICE_NAMES = ("Xiaomi_Touch_Input_0", "Crosvm Virtio Multitouch Touchscreen 0")
 AUTOROTATE_STATE_PATH = "/run/loa-autorotate/state.json"
 DEFAULT_RES_UNITS_PER_MM = 12.0
 
@@ -182,6 +182,10 @@ def dispatch_gesture(count: int, direction: str) -> None:
             spawn_async(
                 ["hyprctl", "dispatch", 'hl.dsp.window.move({ workspace = "r-1" })']
             )
+        elif direction == "up":
+            spawn_async(["omarchy-osk-toggle", "show"])
+        elif direction == "down":
+            spawn_async(["omarchy-osk-toggle", "hide"])
 
 
 def _eviocgmtslots(num_slots: int) -> int:
@@ -375,14 +379,18 @@ def sync_touch_devices(
     sel: selectors.DefaultSelector, trackers: dict[int, TouchTracker]
 ) -> None:
     open_paths = {t.dev.path for t in trackers.values()}
-    for path in sorted(evdev.list_devices()):
+    try:
+        paths = sorted(evdev.list_devices())
+    except OSError:
+        return
+    for path in paths:
         if path in open_paths:
             continue
         try:
             dev = evdev.InputDevice(path)
         except OSError:
             continue
-        if dev.name != TARGET_DEVICE_NAME:
+        if dev.name not in TARGET_DEVICE_NAMES:
             dev.close()
             continue
         os.set_blocking(dev.fd, False)

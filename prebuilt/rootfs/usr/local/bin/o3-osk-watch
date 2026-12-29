@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""o3-osk-watch — Zero-idle touch-aware automatic virtual keyboard daemon for Xiaomi Pad 9 Pro Max.
+
+Monitors (passively, zero grab):
+  1. Touchscreen (INPUT_PROP_DIRECT / Xiaomi_Touch_Input_0): tracks recent finger taps.
+     Trackpads (INPUT_PROP_POINTER / magnetic keyboard "Xiaomi Touch") are ignored.
+  2. Physical keyboards (Xiaomi Keyboard, Bluetooth/USB HID keyboards): any real
+     keypress immediately hides the virtual keyboard and suppresses auto-popup for 4s.
+  3. Exact Wayland text-input focus via fcitx5 D-Bus `Controller1.DebugInfo()` (0.45ms,
+     zero fork):
+     - IMPORTANT: `fcitx5-remote` returns 1 for "English mode" even when NO text box
+       is focused! We must parse `focus:1` on real `InputContext` lines instead.
+     - Finger tap + real text input focused (`focus:1`) -> auto-shows OSK.
+     - Tapping buttons, blank pages, desktop, dock, or top bar (`focus:0`) -> NEVER pops up.
+     - Leaving the text input (`focus:1` -> `focus:0`) -> auto-hides OSK (if auto-opened).
+     - Physical keyboard keypress -> immediately hides OSK.
+"""
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Optional, Tuple
+
+import evdev
+from evdev import ecodes
+
+try:
+    import dbus
+except ImportError:
+    dbus = None
+
+XDG_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+OSK_BIN = "/usr/local/bin/o3-osk"
+HUB_OPEN_FLAG = XDG_RUNTIME / "o3-hub-open"
+
+# Top bar suppression band in normalized landscape screen Y (0.0 = top edge, 1.0 = bottom).
+# On Pad 9 Pro Max (transform=3), landscape Y = 1.0 - (raw_x / max_x).
+# Top bar is 24/710 ~= 0.034; ignore top 6.5% (~46 logical px) so tapping bar icons never triggers OSK.
+TOP_BAR_EXCLUDE_Y = 0.065
+
+TOUCH_WINDOW_S = 1.6          # Finger tap within this window triggers auto-popup on focus:1
+ACTIVE_POLL_WINDOW_S = 2.4    # Poll fcitx5 actively right after a touch tap
+PHYS_SUPPRESS_S = 4.0         # Suppress auto-popup for 4s after physical typing
+ACTIVE_POLL_S = 0.14          # Responsive focus check during touch window
+VISIBLE_POLL_S = 0.30         # Check focus-out while auto-opened OSK is visible
+UNFOCUS_HIDE_S = 0.30         # Short debounce before auto-hiding when focus drops to 0
+
+IGNORE_KBD_SUBSTR = (
+    "pwrkey", "volume", "privacy", "hall", "wakeup", "consumer",
+    "uinput", "mouse", "mouce", "touch", "stylus", "virtual",
+)
+
+FOCUS_RE = re.compile(r"IC \[([^\]]+)\]\s+program:(\S*)\s+frontend:\S+\s+cap:([0-9a-fA-F]+)\s+focus:1")
+
+
+def is_touchscreen(dev: evdev.InputDevice) -> bool:
+    name_low = (dev.name or "").lower()
+    if "stylus" in name_low:
+        return False
+    # Exclude touchpads/trackpads (INPUT_PROP_POINTER) like magnetic keyboard "Xiaomi Touch"
+    try:
+        props = set(dev.input_props())
+        if ecodes.INPUT_PROP_POINTER in props and ecodes.INPUT_PROP_DIRECT not in props:
+            return False
+        if ecodes.INPUT_PROP_DIRECT in props:
+            return True
+    except OSError:
+        pass
+    if "xiaomi_touch_input" in name_low or "touchscreen" in name_low:
+        return True
+    caps = dev.capabilities()
+    abs_codes = [c[0] if isinstance(c, tuple) else c for c in caps.get(ecodes.EV_ABS, [])]
+    return (
+        ecodes.ABS_MT_POSITION_X in abs_codes
+        and ecodes.ABS_MT_POSITION_Y in abs_codes
+        and "mouse" not in name_low
+        and "pad" not in name_low
+        and "xiaomi touch" != name_low.strip()
+    )
+
+
+def is_physical_keyboard(dev: evdev.InputDevice) -> bool:
+    name_low = (dev.name or "").lower()
+    if any(k in name_low for k in IGNORE_KBD_SUBSTR):
+        return False
+    caps = dev.capabilities()
+    keys = set(caps.get(ecodes.EV_KEY, []))
+    return {ecodes.KEY_A, ecodes.KEY_E, ecodes.KEY_ENTER, ecodes.KEY_SPACE}.issubset(keys)
+
+
+def call_osk(arg: str) -> None:
+    try:
+        subprocess.Popen(
+            [OSK_BIN, arg],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def read_osk_state() -> Tuple[bool, str]:
+    try:
+        p = XDG_RUNTIME / "o3-osk-state.json"
+        if p.exists():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            return bool(d.get("visible", False)), str(d.get("source", "manual"))
+    except Exception:
+        pass
+    return False, "manual"
+
+
+class FcitxFocusProbe:
+    def __init__(self) -> None:
+        self._ctrl = None
+        self._connect()
+
+    def _connect(self) -> None:
+        if dbus is None:
+            self._ctrl = None
+            return
+        try:
+            bus = dbus.SessionBus()
+            obj = bus.get_object("org.fcitx.Fcitx5", "/controller")
+            self._ctrl = dbus.Interface(obj, "org.fcitx.Fcitx.Controller1")
+        except Exception:
+            self._ctrl = None
+
+    def focused_ic(self) -> Optional[Tuple[str, str]]:
+        """Return (ic_uuid, program) if a real text input has focus:1, else None."""
+        info = ""
+        if self._ctrl is not None:
+            try:
+                info = str(self._ctrl.DebugInfo())
+            except Exception:
+                self._ctrl = None
+                self._connect()
+                if self._ctrl is not None:
+                    try:
+                        info = str(self._ctrl.DebugInfo())
+                    except Exception:
+                        self._ctrl = None
+        if not info:
+            try:
+                out = subprocess.check_output(
+                    [
+                        "dbus-send", "--session", "--print-reply",
+                        "--dest=org.fcitx.Fcitx5", "/controller",
+                        "org.fcitx.Fcitx.Controller1.DebugInfo",
+                    ],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=0.4,
+                )
+                info = out
+            except Exception:
+                return None
+
+        m = FOCUS_RE.search(info)
+        if not m:
+            return None
+        return (m.group(1), m.group(2))
+
+
+def scan_devices(sel: selectors.DefaultSelector, watched: dict) -> None:
+    open_paths = {info[0].path for info in watched.values()}
+    try:
+        paths = sorted(evdev.list_devices())
+    except OSError:
+        return
+    for path in paths:
+        if path in open_paths:
+            continue
+        try:
+            dev = evdev.InputDevice(path)
+        except OSError:
+            continue
+        kind = None
+        if is_touchscreen(dev):
+            kind = "touch"
+        elif is_physical_keyboard(dev):
+            kind = "kbd"
+        if kind is None:
+            dev.close()
+            continue
+        os.set_blocking(dev.fd, False)
+        watched[dev.fd] = (dev, kind)
+        sel.register(dev.fd, selectors.EVENT_READ, kind)
+
+
+def main() -> int:
+    running = True
+
+    def _stop(*_):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    probe = FcitxFocusProbe()
+    sel = selectors.DefaultSelector()
+    watched: dict[int, tuple[evdev.InputDevice, str]] = {}
+    scan_devices(sel, watched)
+
+    last_touch_up = 0.0
+    last_phys_key = 0.0
+    last_ic: Optional[Tuple[str, str]] = None
+    unfocused_since = 0.0
+    last_poll = 0.0
+    last_rescan = time.monotonic()
+    touch_tap_pending = False
+    touch_raw_x: dict[int, int] = {}
+    touch_max_x: dict[int, int] = {}
+
+    try:
+        while running:
+            now = time.monotonic()
+            vis, src = read_osk_state()
+            in_touch_window = (now - last_touch_up) <= ACTIVE_POLL_WINDOW_S
+            if in_touch_window:
+                timeout = ACTIVE_POLL_S
+            elif vis and src == "auto":
+                timeout = VISIBLE_POLL_S
+            else:
+                timeout = 2.5
+
+            events = sel.select(timeout=timeout)
+            now = time.monotonic()
+
+            for key, _mask in events:
+                entry = watched.get(key.fd)
+                if not entry:
+                    continue
+                dev, kind = entry
+                try:
+                    for ev in dev.read():
+                        if kind == "touch":
+                            if ev.type == ecodes.EV_ABS and ev.code == ecodes.ABS_MT_POSITION_X:
+                                touch_raw_x[key.fd] = ev.value
+                                if key.fd not in touch_max_x:
+                                    try:
+                                        touch_max_x[key.fd] = max(1, dev.absinfo(ecodes.ABS_MT_POSITION_X).max)
+                                    except OSError:
+                                        touch_max_x[key.fd] = 227199
+                            elif ev.type == ecodes.EV_KEY and ev.code == ecodes.BTN_TOUCH and ev.value == 0:
+                                # Ignore taps in the top bar or while Control Center dropdown is open
+                                raw_x = touch_raw_x.get(key.fd)
+                                max_x = touch_max_x.get(key.fd, 227199)
+                                y_frac = (1.0 - (raw_x / float(max_x))) if raw_x is not None else 0.5
+                                if y_frac <= TOP_BAR_EXCLUDE_Y or HUB_OPEN_FLAG.exists():
+                                    touch_tap_pending = False
+                                else:
+                                    last_touch_up = now
+                                    touch_tap_pending = True
+                        elif kind == "kbd":
+                            if ev.type == ecodes.EV_KEY and ev.value == 1:
+                                last_phys_key = now
+                                touch_tap_pending = False
+                                vis_now, _ = read_osk_state()
+                                if vis_now:
+                                    call_osk("hide-phys")
+                except OSError:
+                    try:
+                        sel.unregister(key.fd)
+                    except Exception:
+                        pass
+                    try:
+                        dev.close()
+                    except OSError:
+                        pass
+                    watched.pop(key.fd, None)
+
+            if (now - last_rescan) >= 5.0:
+                scan_devices(sel, watched)
+                last_rescan = now
+
+            vis, src = read_osk_state()
+            in_touch_window = (now - last_touch_up) <= ACTIVE_POLL_WINDOW_S
+            need_poll = in_touch_window or (vis and src == "auto")
+            poll_gap = ACTIVE_POLL_S if in_touch_window else VISIBLE_POLL_S
+
+            if need_poll and (now - last_poll) >= poll_gap:
+                last_poll = now
+                cur_ic = probe.focused_ic()
+                recent_touch = (now - last_touch_up) <= TOUCH_WINDOW_S
+                recent_phys = (now - last_phys_key) <= PHYS_SUPPRESS_S
+
+                if cur_ic is not None:
+                    unfocused_since = 0.0
+                    # Only pop up when a REAL text input has focus:1 after a valid in-app finger tap
+                    # (never while Control Center / popup is open!)
+                    if (
+                        not HUB_OPEN_FLAG.exists()
+                        and not recent_phys
+                        and recent_touch
+                        and (cur_ic != last_ic or touch_tap_pending)
+                    ):
+                        if not vis:
+                            call_osk("show-auto")
+                        touch_tap_pending = False
+                else:
+                    touch_tap_pending = False if not in_touch_window else touch_tap_pending
+                    if vis and src == "auto":
+                        if unfocused_since == 0.0:
+                            unfocused_since = now
+                        elif (now - unfocused_since) >= UNFOCUS_HIDE_S:
+                            call_osk("hide-auto")
+                            unfocused_since = 0.0
+                    else:
+                        unfocused_since = 0.0
+
+                last_ic = cur_ic
+    finally:
+        for dev, _ in list(watched.values()):
+            try:
+                dev.close()
+            except OSError:
+                pass
+        sel.close()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

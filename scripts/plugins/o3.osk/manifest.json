@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.osk",
+  "name": "Tablet Floating Keyboard",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Floating & docked Wayland virtual keyboard (compatible with fcitx5 Chinese Pinyin) with touch auto-popup and floating quick-summon handle.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "触控键盘",
+    "description": "悬浮/停靠虚拟键盘 · 兼容 fcitx5 中文输入",
+    "category": "Input",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

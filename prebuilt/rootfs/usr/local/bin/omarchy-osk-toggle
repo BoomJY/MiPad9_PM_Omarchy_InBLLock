@@ -1,4 +1,8 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Toggle Xiaomi Pad 9 Pro Max Omarchy Floating/Docked On-Screen Keyboard (o3.osk)
+if [ -x /usr/local/bin/o3-osk ]; then
+  exec /usr/local/bin/o3-osk "${1:-toggle}"
+fi
 if pgrep -x squeekboard >/dev/null 2>&1; then
   pkill -x squeekboard
 else

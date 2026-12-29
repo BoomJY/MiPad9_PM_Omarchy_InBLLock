@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.hub",
+  "name": "O3 Control Center",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Unified tablet Control Center consolidating floating touch keyboard (fcitx5), Dolby Atmos & 10-band EQ, display/keyboard brightness, performance profiles, camera status, screen lock, and HyperOS switch into one sleek dropdown.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "O3 控制中心",
+    "description": "一体化平板下拉控制中心（触控键盘 · 杜比音效 · 亮度 · 性能模式 · 摄像头 · 切回 HyperOS）",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
