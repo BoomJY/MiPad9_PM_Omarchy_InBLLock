@@ -34,6 +34,8 @@ wpa_supplicant*.conf
 *.jpg
 *.jpeg
 !assets/donate_*.jpg
+!assets/media/
+!assets/media/**
 *.log
 __pycache__/
 *.pyc

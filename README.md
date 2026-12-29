@@ -11,7 +11,7 @@
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
 
-[**🇨🇳 简体中文**](README.md) · [**🇺🇸 English**](README_EN.md) · [**📦 下载 Release 一键包**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) · [**📘 交接运维手册**](docs/HANDOFF_OMARCHY_AND_LLM.md) · [**☕ 赞助支持**](#-赞助与支持--support)
+[**🎬 介绍视频**](#-介绍视频) · [**🇨🇳 简体中文**](README.md) · [**🇺🇸 English**](README_EN.md) · [**📦 下载 Release 一键包**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) · [**📘 交接运维手册**](docs/HANDOFF_OMARCHY_AND_LLM.md) · [**☕ 赞助支持**](#-赞助与支持--support)
 
 </div>
 
@@ -20,6 +20,28 @@
 
 > [!CAUTION]
 > **免责声明**：本仓库**不包含**任何厂商专有固件或闭源库（如 `libxnnl.so` / `libxnumd.so` / `.elf`）、不包含大模型权重（`.gguf` / `.bin`）、不包含预构建 `rootfs.img`，也**不包含**任何临时 root 提权漏洞或开机持久化工具。`rootfs.img` 由一键脚本在用户自己的平板上直连官方 ArchLinuxARM + Omarchy 源**现场构建**（纯净无个人数据，免下载大镜像）。请用户自行合法准备硬件与临时 root 环境，并自行承担操作风险。
+
+---
+
+## 🎬 介绍视频
+
+**91 秒，由像素小人「小O」全程操控、录制并讲解**：从桌面与工作区、Mali GPU 加速、O3 控制中心、悬浮触控键盘、本地 AI 到 Steam / PanVK，最后是安全红线提醒。
+
+<!-- 视频托管附件：https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/issues/1 （请勿删除，否则下方播放器失效） -->
+https://github.com/user-attachments/assets/7fa8ea5d-adf1-4e96-9e49-2fe821c55333
+
+| 时间 | 内容 |
+| --- | --- |
+| 00:00 | 开场：未解锁 BL 的 Xiaomi Pad 9 Pro Max 跑起完整 Arch Linux / Omarchy，小O 登场 |
+| 00:12 | 应用菜单 → 多工作区 → `fastfetch` 系统信息 |
+| 00:20 | GPU 终端：Venus + Zink，Vulkan 1.4 / OpenGL 4.4 / ES 3.2 |
+| 00:30 | O3 控制中心：十段均衡器展开 → 影院 → 原厂 → 收起 |
+| 00:46 | 触控键盘：停靠 / 悬浮切换，实敲 `o3` + Enter |
+| 00:57 | 本地 AI 面板（`o3.llm`）：离线模型与 CPU / Mali GPU 后端 |
+| 01:06 | Steam（`o3.steam`）+ PanVK 预览版运行原生 Linux 游戏 |
+| 01:14 | 安全提醒：不要 DPMS 关屏、不要直接重启，退出请点「切回 HyperOS」 |
+
+> 画面为真机实时录屏 + 电脑内录；小O 的走位、对话气泡、点击波纹与第一人称旁白为后期合成。1080p 原片与中文字幕见 [`assets/media/`](assets/media/)。
 
 ---
 
@@ -212,7 +234,7 @@ MiPad9_PM_Omarchy_InBLLock/
 ├── llm_deploy/                   # 多模型 start_llama_server.sh 与 HuggingFace 动态下载脚本
 ├── npu_engine/                   # 独立零 llama.cpp 4-CU NPU 引擎源码与模型转换工具
 ├── bridges/                      # audio / bluetooth / fingerprint / camera 桥接源码
-└── assets/                       # 赞助二维码（微信 / 支付宝）
+└── assets/                       # 赞助二维码（微信 / 支付宝）、media/ 为介绍视频原片与字幕
 ```
 
 ---

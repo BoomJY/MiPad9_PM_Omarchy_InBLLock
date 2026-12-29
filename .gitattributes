@@ -26,3 +26,4 @@ prebuilt/rootfs/usr/local/lib/o3-nopressure.so binary
 *.so binary
 *.jpg binary
 *.png binary
+*.mp4 binary
