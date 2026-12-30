@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Valve Native ARM64 Linux Steam + Proton ARM64 / GE-Proton11-20-aarch64 + Native PanVK
 # Global scaling follows Hyprland DSI-1 scale=2 automatically (xwayland.force_zero_scaling = false).
-unset VTEST_SOCKET_NAME VN_PERF
+# Clear quickshell's inherited Zink/Mesa GL overrides so Steam's X11 VGUI2 never fails glXChooseVisual
+unset VTEST_SOCKET_NAME VN_PERF GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
 if [ -z "$DISPLAY" ]; then
