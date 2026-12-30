@@ -152,6 +152,9 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 
 ## 4.5. 🎮 Steam / PC Gaming Support (Experimental PanVK Mali-G2)
 
+> [!NOTE]
+> **Experimental Notice**: Steam / PC gaming support is currently **experimental**, and Mali-G2 GPU performance on the preview PanVK driver still has significant headroom left to unlock. For now, **running all 3D games at `1080p` (or `720p`) is strongly recommended** instead of the panel's native `3408×2272` (3.4K) resolution.
+
 The repository now bundles an **isolated PanVK Mali-G2 gaming driver stack** that never interferes with desktop rendering (Hyprland / Quickshell / browsers stay on `mesa-venus-android`; PanVK is only loaded on demand via `VK_DRIVER_FILES` by game launchers):
 
 - **Included Components**:

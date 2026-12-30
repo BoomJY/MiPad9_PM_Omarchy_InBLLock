@@ -163,6 +163,9 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 
 ## 四点五、🎮 Steam / PC 游戏支持（PanVK Mali-G2 实验性）
 
+> [!NOTE]
+> **实验性说明**：Steam / PC 游戏支持目前处于**实验性阶段**，Mali-G2 GPU 与 PanVK 预览版驱动的底层性能**仍有较大深挖空间**。在当前阶段，**强烈建议所有 3D 游戏先统一在 `1080p`（或 `720p`）分辨率下运行**，避免直接以原生 `3408×2272`（3.4K）高分屏渲染导致帧率偏低。
+
 仓库现已内置完整的 **隔离式 PanVK Mali-G2 游戏驱动栈**，**不影响桌面日常渲染**（Hyprland / Quickshell / 浏览器继续走 `mesa-venus-android`，仅在启动游戏/Steam 时按需通过 `VK_DRIVER_FILES` 挂载 PanVK）：
 
 - **驱动与补丁组件**：
