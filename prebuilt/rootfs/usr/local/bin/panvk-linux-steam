@@ -10,26 +10,46 @@ if [ -z "$DISPLAY" ]; then
   [ "$DISPLAY" = ":" ] && export DISPLAY=:0
 fi
 
-# Native Mali-G2 PanVK Vulkan for Proton / DXVK / Native Linux games
-export VK_ICD_FILENAMES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
-export VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
-export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
+# Choose GPU Vulkan driver:
+#   - panvk    (default): PanVK Mali-G2 Preview 4 (direct kbase + 2x FrameGen)
+#   - venus-rt : Android Vendor Mali-G2 via Venus (Hardware Ray Tracing 3.6 GRays/s + DX12/DXR + 5.19 TFLOPS FP16)
+SETTINGS="$HOME/.config/panvk-steam/settings.json"
+DRIVER="${O3_GPU_DRIVER:-}"
+if [ -z "$DRIVER" ] && [ -f "$SETTINGS" ] && grep -q '"driver"[[:space:]]*:[[:space:]]*"venus-rt"' "$SETTINGS"; then
+  DRIVER="venus-rt"
+fi
+DRIVER="${DRIVER:-panvk}"
+
+if [ "$DRIVER" = "venus-rt" ] && [ -S /run/venus/vtest.sock ]; then
+  export VTEST_SOCKET_NAME=/run/venus/vtest.sock
+  export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
+  export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
+  export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
+  export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr11}"
+  export VKD3D_FEATURE_LEVEL="${VKD3D_FEATURE_LEVEL:-12_2}"
+  unset PANVK_G2_FRAMEGEN PANVK_G2_HUD
+else
+  unset VTEST_SOCKET_NAME VN_PERF
+  export VK_ICD_FILENAMES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+  export VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+  export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
+  # Read PanVK Preview 4 tuning (2x FrameGen, PanVK native HUD, Early-ZS)
+  PANVK_ENV="$HOME/.config/panvk-steam/panvk.env"
+  if [ -f "$PANVK_ENV" ]; then
+    . "$PANVK_ENV"
+  else
+    export PANVK_G2_FRAMEGEN="${PANVK_G2_FRAMEGEN:-3}"
+    export PANVK_G2_HUD="${PANVK_G2_HUD:-1}"
+    export PANVK_G2_HUD_SIZE="${PANVK_G2_HUD_SIZE:-2}"
+    export PANVK_G2_EARLY_ZS="${PANVK_G2_EARLY_ZS:-1}"
+    unset DXVK_HUD
+  fi
+fi
+
 # Lock DXVK to FIFO so games never trigger VK_PRESENT_MODE_IMMEDIATE_KHR Hyprland SIGABRT
 export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.syncInterval = 1}"
 export DXVK_STATE_CACHE_PATH="$HOME/Games/.dxvk-cache"
 mkdir -p "$DXVK_STATE_CACHE_PATH"
-
-# Read PanVK Preview 4 tuning (2x FrameGen, PanVK native HUD, Early-ZS)
-PANVK_ENV="$HOME/.config/panvk-steam/panvk.env"
-if [ -f "$PANVK_ENV" ]; then
-  . "$PANVK_ENV"
-else
-  export PANVK_G2_FRAMEGEN="${PANVK_G2_FRAMEGEN:-3}"
-  export PANVK_G2_HUD="${PANVK_G2_HUD:-1}"
-  export PANVK_G2_HUD_SIZE="${PANVK_G2_HUD_SIZE:-2}"
-  export PANVK_G2_EARLY_ZS="${PANVK_G2_EARLY_ZS:-1}"
-  unset DXVK_HUD
-fi
 
 # Proton ARM64 & FEX Fast JIT flags
 export PROTON_ENABLE_WAYLAND="${PROTON_ENABLE_WAYLAND:-1}"

@@ -172,7 +172,11 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
   - **PanVK Mali-G2 Preview 4**（`v0.1.0-preview.4`, `git-87f90f3fde`, Vulkan `1.4.363`，位于 `/usr/local/lib/libvulkan_panfrost_g2.so`）
   - **`VK_LAYER_O3_panvk_dxvk_compat`**（`bridges/gaming/o3_panvk_dxvk_compat.c`，通过 `PANVK_G2_DXVK_COMPAT=1` 按需开启，补齐 DXVK 所需的 `fillModeNonSolid` / `multiViewport` / `clip+cull` 特性兼容）
   - **`libo3_sysvipc.so`**（`bridges/gaming/o3_sysvipc_shim.c`，解决 Android 17 GKI 内核 `CONFIG_SYSVIPC=n` 导致部分 Unity / Proton 游戏及 Steam IPC 崩溃的问题）
-  - **`o3-game-boost`**（游戏期间解锁 `/dev/ntsync`、中/大核切 `schedutil`、GPU 起步频点抬至 `854 MHz`，退出游戏自动恢复原厂 `xres` 省电策略）
+  - **`o3-game-boost`**（游戏期间解锁 `/dev/ntsync`、中/大核切 `schedutil`、GPU 放开至 `854–1593.6 MHz` 满血区间，退出游戏自动恢复原厂 `xres` 与原频率上限）
+  - **双驱动与 Gamescope 1080p 渲染**：
+    - `o3-steam set-driver panvk`（默认）：PanVK Mali-G2 Preview 4（直通 kbase + **`2×` 补帧**，FP32 `4.88 TFLOPS`）
+    - `o3-steam set-driver venus-rt` / `venus-rt-run`：直连 Android 原厂闭源 Mali-G2 驱动（**硬件光追 `3.60 GRays/s`**，完整支持 `VK_KHR_ray_tracing_pipeline` / `VK_KHR_ray_query` / DX12 DXR，`1.59 GHz` 下 FP16 达 **`5.19 TFLOPS`**，比 PanVK FP16 快 `+54%`）
+    - `o3-gamescope-1080p %command%`：在 Steam 游戏启动选项中使用，强制游戏在 `1920×1080` 虚拟渲染缓冲运行并经 FSR 放大至 3.4K 屏（像素负载直降 **3.7×**）
 
 ### 1. 一键启用（在 Omarchy 终端内执行）
 ```bash

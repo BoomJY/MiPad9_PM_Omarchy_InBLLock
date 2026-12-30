@@ -25,6 +25,7 @@ SKIP_NAME_SUBSTR = ("redistributable", "steam linux runtime", "proton ", "steamw
 
 DEFAULT_SETTINGS = {
     "engine": "linux",
+    "driver": "panvk",
     "hud": True,
     "framegen": True,
     "auto_borderless": False,
@@ -308,6 +309,17 @@ def cmd_set_engine(engine: str) -> int:
     return 0
 
 
+def cmd_set_driver(driver: str) -> int:
+    if driver not in ("panvk", "venus-rt"):
+        print("Usage: o3-steam set-driver <panvk|venus-rt>", file=sys.stderr)
+        return 1
+    s = load_settings()
+    s["driver"] = driver
+    save_settings(s)
+    print(json.dumps(s, ensure_ascii=False))
+    return 0
+
+
 def cmd_uri(uri: str) -> int:
     m = re.search(r"steam://rungameid/(\d+)", uri, re.IGNORECASE) or re.search(r"steam://run/(\d+)", uri, re.IGNORECASE)
     if m:
@@ -344,6 +356,8 @@ def main() -> int:
         return 0
     if cmd == "set-engine" and len(sys.argv) >= 3:
         return cmd_set_engine(sys.argv[2])
+    if cmd == "set-driver" and len(sys.argv) >= 3:
+        return cmd_set_driver(sys.argv[2])
     if cmd == "uri" and len(sys.argv) >= 3:
         return cmd_uri(sys.argv[2])
     print(f"Unknown command: {cmd}", file=sys.stderr)

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Force 1080p (or custom O3_GAME_W x O3_GAME_H) virtual rendering with FSR upscaling via Gamescope.
+# Cuts pixel fill load by 3.7x vs native 3408x2272 (3.4K) panel!
+# Usage in Steam Launch Options:
+#   o3-gamescope-1080p %command%
+#   O3_GAME_W=1280 O3_GAME_H=720 o3-gamescope-1080p %command%
+if [ $# -eq 0 ]; then
+  echo "Usage: o3-gamescope-1080p <command...>"
+  echo "Steam Launch Options example: o3-gamescope-1080p %command%"
+  exit 1
+fi
+
+W="${O3_GAME_W:-1920}"
+H="${O3_GAME_H:-1080}"
+OUT_W="${O3_OUT_W:-1920}"
+OUT_H="${O3_OUT_H:-1080}"
+
+if ! command -v gamescope >/dev/null 2>&1; then
+  echo "[o3-gamescope-1080p] gamescope not installed (run: sudo pacman -S gamescope); running directly." >&2
+  exec "$@"
+fi
+
+exec gamescope \
+  -w "$W" -h "$H" \
+  -W "$OUT_W" -H "$OUT_H" \
+  -F fsr \
+  -f \
+  -- "$@"

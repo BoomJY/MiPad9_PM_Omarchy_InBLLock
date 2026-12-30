@@ -18,8 +18,8 @@ for f in \
 done
 echo "OK: PanVK Preview 4 + DXVK compat layer + SysV IPC shim + o3-game-boost present."
 
-echo "=== [2/4] Installing official ARM64 Steam & FEX-Emu packages ==="
-sudo pacman -Sy --needed --noconfirm steam fex-emu fex-emu-rootfs-arch vulkan-tools
+echo "=== [2/4] Installing official ARM64 Steam, FEX-Emu & Gamescope ==="
+sudo pacman -Sy --needed --noconfirm steam fex-emu fex-emu-rootfs-arch vulkan-tools gamescope
 
 echo "=== [3/4] Preparing ~/Games/SteamLibrary & desktop entry ==="
 mkdir -p "$HOME/Games/SteamLibrary" \
@@ -60,3 +60,5 @@ echo "1. Open 'Steam' from the app launcher (or run: panvk-linux-steam)."
 echo "2. In Steam -> Settings -> Storage, add and set ~/Games/SteamLibrary as default (uses /data space, not the 48GB rootfs)."
 echo "3. In Steam -> Settings -> Compatibility, enable Steam Play for all titles (Proton ARM64 / GE-Proton-aarch64)."
 echo "4. Keep VSync ON in games (default dxgi.syncInterval = 1) to prevent Hyprland immediate-present crashes."
+echo "5. Force 1080p virtual rendering in Steam Launch Options: o3-gamescope-1080p %command%"
+echo "6. Switch GPU driver: o3-steam set-driver panvk (2x FrameGen) | o3-steam set-driver venus-rt (Hardware Ray Tracing & DX12/DXR)."

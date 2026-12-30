@@ -161,7 +161,11 @@ The repository now bundles an **isolated PanVK Mali-G2 gaming driver stack** tha
   - **PanVK Mali-G2 Preview 4** (`v0.1.0-preview.4`, `git-87f90f3fde`, Vulkan `1.4.363` at `/usr/local/lib/libvulkan_panfrost_g2.so`)
   - **`VK_LAYER_O3_panvk_dxvk_compat`** (`bridges/gaming/o3_panvk_dxvk_compat.c`, opt-in via `PANVK_G2_DXVK_COMPAT=1`, shims `fillModeNonSolid` / `multiViewport` / `clip+cull` for DXVK)
   - **`libo3_sysvipc.so`** (`bridges/gaming/o3_sysvipc_shim.c`, cross-process SysV IPC shim for Android 17 GKI kernels built with `CONFIG_SYSVIPC=n`)
-  - **`o3-game-boost`** (unlocks `/dev/ntsync`, switches Big/Prime clusters to `schedutil`, sets GPU `854 MHz` sweet-spot floor during gaming, and restores stock `xres` idle floors automatically on exit)
+  - **`o3-game-boost`** (unlocks `/dev/ntsync`, switches Big/Prime clusters to `schedutil`, unlocks GPU `854–1593.6 MHz` full dynamic range during gaming, and restores stock `xres` + original frequency caps automatically on exit)
+  - **Dual-Driver & Gamescope 1080p Scaling**:
+    - `o3-steam set-driver panvk` (default): PanVK Mali-G2 Preview 4 (direct kbase + **`2×` FrameGen**, `4.88 TFLOPS` FP32)
+    - `o3-steam set-driver venus-rt` / `venus-rt-run`: Android vendor Mali-G2 driver via Venus (**`3.60 GRays/s` hardware Ray Tracing** with full `VK_KHR_ray_tracing_pipeline` / `VK_KHR_ray_query` / DX12 DXR, plus **`5.19 TFLOPS` FP16** — `+54%` faster than PanVK FP16)
+    - `o3-gamescope-1080p %command%`: use in Steam Launch Options to force `1920×1080` virtual rendering with FSR upscaling (cuts pixel fill load by **3.7×** vs 3.4K)
 
 ### Quick Setup (inside Omarchy terminal)
 ```bash

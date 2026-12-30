@@ -90,6 +90,7 @@ static void patch_features(VkPhysicalDeviceFeatures *f) {
     f->multiViewport = VK_TRUE;
     f->shaderClipDistance = VK_TRUE;
     f->shaderCullDistance = VK_TRUE;
+    f->vertexPipelineStoresAndAtomics = VK_TRUE;
 }
 
 static void mask_features(VkPhysicalDeviceFeatures *req, const VkPhysicalDeviceFeatures *real) {
@@ -98,6 +99,7 @@ static void mask_features(VkPhysicalDeviceFeatures *req, const VkPhysicalDeviceF
     if (!real->multiViewport) req->multiViewport = VK_FALSE;
     if (!real->shaderClipDistance) req->shaderClipDistance = VK_FALSE;
     if (!real->shaderCullDistance) req->shaderCullDistance = VK_FALSE;
+    if (!real->vertexPipelineStoresAndAtomics) req->vertexPipelineStoresAndAtomics = VK_FALSE;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL layer_CreateInstance(

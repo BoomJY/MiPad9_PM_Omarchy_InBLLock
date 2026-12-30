@@ -79,7 +79,7 @@ foreach ($pl in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub")) {
 }
 
 # Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures + PanVK Steam Gaming Stack
-foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam")) {
+foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam", "venus-rt-run", "o3-gamescope-1080p")) {
   $bp = Join-Path $ROOT "prebuilt\rootfs\usr\local\bin\$b"
   if (Test-Path $bp) { Invoke-Adb push $bp "$STAGE/scripts/$b" | Out-Null }
 }
@@ -183,7 +183,7 @@ for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesc
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart \
          o3-bluez-shim o3-vkbd o3-osk o3-osk-watch omarchy-osk-toggle o3-hub \
-         o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam; do
+         o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
 done
 inst "$STAGE/scripts/touch-gestures.py" "$R/usr/local/lib/o3-tablet/touch-gestures.py" 755 "0:0"
