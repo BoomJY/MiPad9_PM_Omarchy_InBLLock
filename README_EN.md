@@ -166,12 +166,14 @@ o3-steam-setup
 ```
 Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `~/Games/SteamLibrary` and the `Steam` app launcher entry (`/usr/local/bin/panvk-linux-steam`), and runs a quick PanVK Vulkan check.
 
-### Test Results
-| Title / Component | Status | Notes |
-| --- | :---: | --- |
-| **Valve Native ARM64 Linux Steam** | ✅ Working | Much smoother than Wine Steam; auto 2.0× HiDPI scaling, CEF GPU sandbox disabled, auto-routes through FlClash (`:7890`) when active |
-| **DX11 3D Games (e.g. *Little Nightmares*)** | ✅ Playable | **~30–40 FPS** at `1080p` low/medium with clean graphics & audio; optional PanVK FrameGen (`o3-steam toggle-framegen`) |
-| **Unity / Heavy Online Titles (e.g. *Party Animals*)** | ⚠️ Experimental | Launches with `libo3_sysvipc.so` + `-force-gfx-direct`, but heavy shader compilation / anti-cheat / complex scenes may still stutter or run at low FPS on the current PanVK preview driver |
+### Test Results & PanVK Preview 4 `2×` FrameGen Comparison
+| Scenario / Title | Before (Legacy Driver / Wine) | After (Native ARM64 Steam + PanVK Preview 4 + `2×` FrameGen) | Notes |
+| --- | --- | --- | --- |
+| **Steam Client** | Slow startup, laggy UI, frequent crashes on Wine | **Valve Native ARM64 Linux Steam** runs smoothly | Auto 2.0× HiDPI scaling, CEF GPU sandbox disabled, auto-routes via FlClash (`:7890`) |
+| ***Little Nightmares* (DX11)** | Low FPS & unstable on legacy driver/Wine | **`30–40 FPS` native at `1080p`** (**`~60–80 FPS`** effective with `2×` FrameGen); at native **`3408×2272`**: `~11.7 FPS` + `11.7 gen/s` → **`~23.4 FPS`** | Clean graphics & audio; FrameGen GPU cost is only **`~2.34 ms/frame`** (`0 skipped/s`) |
+| ***Party Animals* (Unity)** | Hung on launch (legacy driver, missing SysV IPC) | **Launches & renders** with `libo3_sysvipc.so` + `-force-gfx-direct`; at native **`3408×2272`**: `13.0–17.6 FPS` + `13.0–17.4 gen/s` → **`~26–35 FPS`** | FrameGen GPU cost is only **`1.52–1.82 ms/frame`**; lowering to `1080p / 720p` improves FPS further (still experimental for heavy online scenes) |
+
+> **PanVK Preview 4 FrameGen Controls**: `panvk-linux-steam` enables `PANVK_G2_FRAMEGEN=3` (`2×` FrameGen), `PANVK_G2_EARLY_ZS=1`, and the native PanVK HUD by default. Toggle anytime via `o3-steam toggle-framegen` and `o3-steam toggle-hud` (takes effect on next game launch).
 
 ### Gaming Notes & Caveats
 1. **Keep VSync ON**: `panvk-linux-steam` enforces `dxgi.syncInterval = 1` (FIFO). Turning VSync off in-game lowers FPS and can trigger Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` aborts.

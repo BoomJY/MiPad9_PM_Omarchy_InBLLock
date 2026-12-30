@@ -177,12 +177,14 @@ o3-steam-setup
 ```
 执行后会自动安装官方 ARM64 `steam`、`fex-emu`、`fex-emu-rootfs-arch`，创建 `~/Games/SteamLibrary` 与桌面入口 `Steam`（指向 `/usr/local/bin/panvk-linux-steam`），随后直接从应用菜单打开 **Steam** 即可。
 
-### 2. 实机测试结果
-| 测试项目 | 当前结果 | 说明 |
-| --- | :---: | --- |
-| **Valve 原生 ARM64 Linux Steam** | ✅ 可用 | 相比 Wine 版 Steam 体验明显更好；自动 2.0× HiDPI 缩放、禁用 CEF GPU 沙盒、自动接管 FlClash 代理，登录/商店/下载/启动均正常 |
-| **DX11 3D 游戏（如《小小梦魇 / Little Nightmares》）** | ✅ 可玩 | `1080p` 中低画质实测约 **`30–40 FPS`**，画面与声音完整正常，无明显贴图错误；可配合 PanVK FrameGen（`o3-steam toggle-framegen`）提升流畅度 |
-| **Unity / 重度联机游戏（如《猛兽派对 / Party Animals》）** | ⚠️ 实验性 | 配合 `libo3_sysvipc.so` + `-force-gfx-direct` 可正常拉起，但受限于当前 PanVK 预览版驱动与 FEX 转译开销，重度着色器编译/反作弊/复杂场景仍可能卡顿或帧率偏低 |
+### 2. 实机测试结果与 PanVK Preview 4 `2×` 补帧优化对比
+| 场景 / 测试项 | 优化前（旧版驱动 / Wine） | 优化后（原生 ARM64 Steam + PanVK Preview 4 + `2×` 补帧） | 实测说明 |
+| --- | --- | --- | --- |
+| **Steam 客户端** | Wine 版启动慢、界面卡顿易崩溃 | **Valve 原生 ARM64 Linux Steam** 流畅稳定 | 自动 2.0× HiDPI 缩放、禁用 CEF GPU 沙盒、自动接管 FlClash 代理 |
+| **《小小梦魇 / Little Nightmares》（DX11）** | 旧版驱动 + Wine 帧数偏低且不稳定 | **`1080p` 原生 `30–40 FPS`**（开启 `2×` 补帧可达 **`~60–80 FPS`** 观感）；原生 **`3408×2272`** 全屏实测原生 `~11.7 FPS` + 实时补帧 `11.7 gen/s` → **`~23.4 FPS`** | 画面与声音完整正常；补帧单帧 GPU 额外开销仅 **`~2.34 ms`**（`0 skipped/s`） |
+| **《猛兽派对 / Party Animals》（Unity）** | 旧版驱动 + 无 SysV IPC 直接卡死无法进入 | 配合 `libo3_sysvipc.so` + `-force-gfx-direct` **可正常进入**；原生 **`3408×2272`** 实测 `13.0–17.6 FPS` + 补帧 `13.0–17.4 gen/s` → **`~26–35 FPS`** | 补帧单帧 GPU 开销仅 **`1.52–1.82 ms`**；降低游戏分辨率至 `1080p / 720p` 可进一步提帧，但重度场景/反作弊仍属实验性 |
+
+> **PanVK Preview 4 补帧与开关命令**：`panvk-linux-steam` 默认已启用 `PANVK_G2_FRAMEGEN=3`（`2×` 补帧）、`PANVK_G2_EARLY_ZS=1` 与 PanVK 原生性能 HUD；随时可在终端切换：`o3-steam toggle-framegen`（开关 `2×` 补帧）、`o3-steam toggle-hud`（开关帧率 HUD），重启游戏生效。
 
 ### 3. 运行游戏注意事项（必读避坑）
 1. **保持 VSync 开启（切勿关闭）**：`panvk-linux-steam` 默认锁定 `dxgi.syncInterval = 1`（FIFO）。实测在游戏内关闭 VSync 不仅帧率反而下降，还可能触发 Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` 崩溃。
