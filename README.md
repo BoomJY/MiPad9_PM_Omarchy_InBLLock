@@ -183,7 +183,7 @@ o3-steam-setup
 ### 2. 实机测试结果与 PanVK Preview 4 `2×` 补帧优化对比
 | 场景 / 测试项 | 优化前（旧版驱动 / Wine） | 优化后（原生 ARM64 Steam + PanVK Preview 4 + `2×` 补帧） | 实测说明 |
 | --- | --- | --- | --- |
-| **Steam 客户端** | Wine 版启动慢、界面卡顿易崩溃 | **Valve 原生 ARM64 Linux Steam** 流畅稳定 | 自动 2.0× HiDPI 缩放、禁用 CEF GPU 沙盒、自动接管 FlClash 代理 |
+| **Steam 客户端** | Wine 版启动慢、界面卡顿易崩溃 | **Valve 原生 ARM64 Linux Steam** 流畅稳定 | 自动 2.0× HiDPI 缩放、禁用 CEF GPU 沙盒 |
 | **《小小梦魇 / Little Nightmares》（DX11）** | 旧版驱动 + Wine 帧数偏低且不稳定 | **`1080p` 原生 `30–40 FPS`**（开启 `2×` 补帧可达 **`~60–80 FPS`** 观感）；原生 **`3408×2272`** 全屏实测原生 `~11.7 FPS` + 实时补帧 `11.7 gen/s` → **`~23.4 FPS`** | 画面与声音完整正常；补帧单帧 GPU 额外开销仅 **`~2.34 ms`**（`0 skipped/s`） |
 | **《猛兽派对 / Party Animals》（Unity）** | 旧版驱动 + 无 SysV IPC 直接卡死无法进入 | 配合 `libo3_sysvipc.so` + `-force-gfx-direct` **可正常进入**；原生 **`3408×2272`** 实测 `13.0–17.6 FPS` + 补帧 `13.0–17.4 gen/s` → **`~26–35 FPS`** | 补帧单帧 GPU 开销仅 **`1.52–1.82 ms`**；降低游戏分辨率至 `1080p / 720p` 可进一步提帧，但重度场景/反作弊仍属实验性 |
 
@@ -192,7 +192,7 @@ o3-steam-setup
 ### 3. 运行游戏注意事项（必读避坑）
 1. **保持 VSync 开启（切勿关闭）**：`panvk-linux-steam` 默认锁定 `dxgi.syncInterval = 1`（FIFO）。实测在游戏内关闭 VSync 不仅帧率反而下降，还可能触发 Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` 崩溃。
 2. **务必把游戏装到 `~/Games/SteamLibrary`**：系统镜像 `rootfs.img` 只有 48 GB，请在 Steam「设置 → 存储空间」中添加并默认使用 `~/Games/SteamLibrary`（直挂平板 `/data` 剩余空间）。
-3. **登录/二维码/商店提示无网络**：请先确保 **FlClash**（`127.0.0.1:7890`）已运行且开启 Steam 分流规则；`panvk-linux-steam` 启动时会自动检测并走本地代理。
+3. **网络与登录**：如遇二维码加载不出或商店提示无网络，请自行检查网络环境或开启系统代理/分流规则后重试。
 4. **Steam 兼容性与启动选项**：在 Steam「设置 → 兼容性」中勾选「为所有其他产品启用 Steam Play」（推荐使用 Steam 官方 Proton ARM64 或 `GE-Proton-aarch64`）。若遇到 Unity 游戏黑屏/卡住，可在该游戏「属性 → 启动选项」加入 `-force-gfx-direct`，必要时加 `FEX_TSOENABLED=1 %command%`。
 5. **分辨率与温控建议**：优先使用 **`720p` 或 `1080p`** 运行 3D 游戏；`o3-game-boost` 完整保留小米 `mi_thermald` 硬件温控保护，不建议长时间边快充边高负载游玩，避免触发温控降频。
 

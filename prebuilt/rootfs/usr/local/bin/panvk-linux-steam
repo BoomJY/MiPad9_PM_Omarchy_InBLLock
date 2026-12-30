@@ -45,16 +45,6 @@ export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
 export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-2.0}"
 export GDK_SCALE=2
 
-# Auto-route through FlClash (127.0.0.1:7890) when active
-if (echo >/dev/tcp/127.0.0.1/7890) 2>/dev/null; then
-  export http_proxy="http://127.0.0.1:7890"
-  export https_proxy="http://127.0.0.1:7890"
-  export HTTP_PROXY="http://127.0.0.1:7890"
-  export HTTPS_PROXY="http://127.0.0.1:7890"
-  export all_proxy="http://127.0.0.1:7890"
-  export no_proxy="127.0.0.1,localhost,192.168.0.0/16,10.0.0.0/8"
-fi
-
 # Android 17 GKI sets CONFIG_SYSVIPC=n, so preload our cross-process SysV sem/shm shim
 mkdir -p /dev/shm/o3_sysvipc 2>/dev/null || true
 if [ -f /usr/local/lib/libo3_sysvipc.so ]; then

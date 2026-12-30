@@ -172,7 +172,7 @@ Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `
 ### Test Results & PanVK Preview 4 `2×` FrameGen Comparison
 | Scenario / Title | Before (Legacy Driver / Wine) | After (Native ARM64 Steam + PanVK Preview 4 + `2×` FrameGen) | Notes |
 | --- | --- | --- | --- |
-| **Steam Client** | Slow startup, laggy UI, frequent crashes on Wine | **Valve Native ARM64 Linux Steam** runs smoothly | Auto 2.0× HiDPI scaling, CEF GPU sandbox disabled, auto-routes via FlClash (`:7890`) |
+| **Steam Client** | Slow startup, laggy UI, frequent crashes on Wine | **Valve Native ARM64 Linux Steam** runs smoothly | Auto 2.0× HiDPI scaling, CEF GPU sandbox disabled |
 | ***Little Nightmares* (DX11)** | Low FPS & unstable on legacy driver/Wine | **`30–40 FPS` native at `1080p`** (**`~60–80 FPS`** effective with `2×` FrameGen); at native **`3408×2272`**: `~11.7 FPS` + `11.7 gen/s` → **`~23.4 FPS`** | Clean graphics & audio; FrameGen GPU cost is only **`~2.34 ms/frame`** (`0 skipped/s`) |
 | ***Party Animals* (Unity)** | Hung on launch (legacy driver, missing SysV IPC) | **Launches & renders** with `libo3_sysvipc.so` + `-force-gfx-direct`; at native **`3408×2272`**: `13.0–17.6 FPS` + `13.0–17.4 gen/s` → **`~26–35 FPS`** | FrameGen GPU cost is only **`1.52–1.82 ms/frame`**; lowering to `1080p / 720p` improves FPS further (still experimental for heavy online scenes) |
 
@@ -181,7 +181,7 @@ Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `
 ### Gaming Notes & Caveats
 1. **Keep VSync ON**: `panvk-linux-steam` enforces `dxgi.syncInterval = 1` (FIFO). Turning VSync off in-game lowers FPS and can trigger Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` aborts.
 2. **Install games into `~/Games/SteamLibrary`**: `rootfs.img` is 48 GB; add and set `~/Games/SteamLibrary` as default in Steam Settings → Storage so games use the tablet's `/data` space.
-3. **Proxy / Login**: Start **FlClash** (`127.0.0.1:7890`) with Steam routing enabled if QR login or store fails (`panvk-linux-steam` auto-detects `:7890`).
+3. **Network / Login**: If QR login or the Steam store fails to load, check your network or system proxy rules and retry.
 4. **Compatibility & Launch Options**: Enable Steam Play for all titles in Steam Settings → Compatibility (Proton ARM64 or `GE-Proton-aarch64`). For Unity titles that hang or black-screen, add `-force-gfx-direct` (and `FEX_TSOENABLED=1 %command%` if needed).
 5. **Resolution & Thermals**: Stick to **`720p–1080p`** for 3D games; `mi_thermald` hardware thermal protection stays active, so avoid heavy gaming while fast-charging.
 
