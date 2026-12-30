@@ -130,6 +130,7 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
 | 本地 AI（`llama.cpp`） | ✅ | `1.2.0-dev` (`5090ef2`)，原生支持 `qwen35`、`qwen35moe`、`gemma4`；启动脚本不再自启，进入系统后按需 `o3-native ai-start` 开启 |
 | 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`），`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000` |
+| Steam / PC 游戏支持（PanVK） | 🧪 | 内置隔离版 **PanVK Mali-G2 Preview 4**（Vulkan `1.4.363`）+ DXVK 兼容层（`VK_LAYER_O3_panvk_dxvk_compat`）+ `libo3_sysvipc.so` + `o3-game-boost` + `o3-steam-setup` 一键安装原生 ARM64 Steam / FEX / Proton |
 
 ---
 
@@ -157,6 +158,38 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | **Decode (t/s)** | `14.47–14.94`（纯 NPU `16.33`） | `46.94` | `55.19–61.43` |
 
 - 关键发现：`midaMemoryAlloc(..., flags=5)` 绕过 ~`960 MiB` MCU IOVA 上限；`hpc_mbox` 中断固定在 `cpu1`；`gemmMN.elf` 16× L2B 驻留峰值 **`89.26 TOPS (I8×I4)`**，但 L2B Read DMA 仅 `6.60 GB/s`，当前选用直走硬件 TMA 的 `matmul.elf`（冷 DRAM `55.6–60.2 GB/s`）。
+
+---
+
+## 四点五、🎮 Steam / PC 游戏支持（PanVK Mali-G2 实验性）
+
+仓库现已内置完整的 **隔离式 PanVK Mali-G2 游戏驱动栈**，**不影响桌面日常渲染**（Hyprland / Quickshell / 浏览器继续走 `mesa-venus-android`，仅在启动游戏/Steam 时按需通过 `VK_DRIVER_FILES` 挂载 PanVK）：
+
+- **驱动与补丁组件**：
+  - **PanVK Mali-G2 Preview 4**（`v0.1.0-preview.4`, `git-87f90f3fde`, Vulkan `1.4.363`，位于 `/usr/local/lib/libvulkan_panfrost_g2.so`）
+  - **`VK_LAYER_O3_panvk_dxvk_compat`**（`bridges/gaming/o3_panvk_dxvk_compat.c`，通过 `PANVK_G2_DXVK_COMPAT=1` 按需开启，补齐 DXVK 所需的 `fillModeNonSolid` / `multiViewport` / `clip+cull` 特性兼容）
+  - **`libo3_sysvipc.so`**（`bridges/gaming/o3_sysvipc_shim.c`，解决 Android 17 GKI 内核 `CONFIG_SYSVIPC=n` 导致部分 Unity / Proton 游戏及 Steam IPC 崩溃的问题）
+  - **`o3-game-boost`**（游戏期间解锁 `/dev/ntsync`、中/大核切 `schedutil`、GPU 起步频点抬至 `854 MHz`，退出游戏自动恢复原厂 `xres` 省电策略）
+
+### 1. 一键启用（在 Omarchy 终端内执行）
+```bash
+o3-steam-setup
+```
+执行后会自动安装官方 ARM64 `steam`、`fex-emu`、`fex-emu-rootfs-arch`，创建 `~/Games/SteamLibrary` 与桌面入口 `Steam`（指向 `/usr/local/bin/panvk-linux-steam`），随后直接从应用菜单打开 **Steam** 即可。
+
+### 2. 实机测试结果
+| 测试项目 | 当前结果 | 说明 |
+| --- | :---: | --- |
+| **Valve 原生 ARM64 Linux Steam** | ✅ 可用 | 相比 Wine 版 Steam 体验明显更好；自动 2.0× HiDPI 缩放、禁用 CEF GPU 沙盒、自动接管 FlClash 代理，登录/商店/下载/启动均正常 |
+| **DX11 3D 游戏（如《小小梦魇 / Little Nightmares》）** | ✅ 可玩 | `1080p` 中低画质实测约 **`30–40 FPS`**，画面与声音完整正常，无明显贴图错误；可配合 PanVK FrameGen（`o3-steam toggle-framegen`）提升流畅度 |
+| **Unity / 重度联机游戏（如《猛兽派对 / Party Animals》）** | ⚠️ 实验性 | 配合 `libo3_sysvipc.so` + `-force-gfx-direct` 可正常拉起，但受限于当前 PanVK 预览版驱动与 FEX 转译开销，重度着色器编译/反作弊/复杂场景仍可能卡顿或帧率偏低 |
+
+### 3. 运行游戏注意事项（必读避坑）
+1. **保持 VSync 开启（切勿关闭）**：`panvk-linux-steam` 默认锁定 `dxgi.syncInterval = 1`（FIFO）。实测在游戏内关闭 VSync 不仅帧率反而下降，还可能触发 Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` 崩溃。
+2. **务必把游戏装到 `~/Games/SteamLibrary`**：系统镜像 `rootfs.img` 只有 48 GB，请在 Steam「设置 → 存储空间」中添加并默认使用 `~/Games/SteamLibrary`（直挂平板 `/data` 剩余空间）。
+3. **登录/二维码/商店提示无网络**：请先确保 **FlClash**（`127.0.0.1:7890`）已运行且开启 Steam 分流规则；`panvk-linux-steam` 启动时会自动检测并走本地代理。
+4. **Steam 兼容性与启动选项**：在 Steam「设置 → 兼容性」中勾选「为所有其他产品启用 Steam Play」（推荐使用 Steam 官方 Proton ARM64 或 `GE-Proton-aarch64`）。若遇到 Unity 游戏黑屏/卡住，可在该游戏「属性 → 启动选项」加入 `-force-gfx-direct`，必要时加 `FEX_TSOENABLED=1 %command%`。
+5. **分辨率与温控建议**：优先使用 **`720p` 或 `1080p`** 运行 3D 游戏；`o3-game-boost` 完整保留小米 `mi_thermald` 硬件温控保护，不建议长时间边快充边高负载游玩，避免触发温控降频。
 
 ---
 

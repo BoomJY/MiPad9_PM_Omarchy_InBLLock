@@ -1,0 +1,21 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_O3_panvk_dxvk_compat",
+    "type": "GLOBAL",
+    "library_path": "/usr/local/lib/libo3_panvk_dxvk_compat.so",
+    "api_version": "1.4.363",
+    "implementation_version": "1",
+    "description": "O3 PanVK Mali-G2 DXVK feature compatibility shim (fillModeNonSolid/multiViewport/clip+cull)",
+    "functions": {
+      "vkGetInstanceProcAddr": "o3_dxvk_GetInstanceProcAddr",
+      "vkGetDeviceProcAddr": "o3_dxvk_GetDeviceProcAddr"
+    },
+    "enable_environment": {
+      "PANVK_G2_DXVK_COMPAT": "1"
+    },
+    "disable_environment": {
+      "DISABLE_O3_PANVK_DXVK_COMPAT": "1"
+    }
+  }
+}

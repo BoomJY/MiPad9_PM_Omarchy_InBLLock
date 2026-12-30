@@ -104,6 +104,9 @@ fi
 if [ -f "$ROOT/prebuilt/archives/o3-bt-venv.tar.gz" ]; then
   "${ADB[@]}" push "$ROOT/prebuilt/archives/o3-bt-venv.tar.gz" /data/local/tmp/o3-bt-venv.tar.gz >/dev/null
 fi
+if [ -f "$ROOT/prebuilt/archives/panvk-g2-preview4.tar.gz" ]; then
+  "${ADB[@]}" push "$ROOT/prebuilt/archives/panvk-g2-preview4.tar.gz" /data/local/tmp/panvk-g2-preview4.tar.gz >/dev/null
+fi
 
 "${ADB[@]}" shell "su -c '
   R=/data/local/omarchy/rootfs
@@ -120,6 +123,12 @@ fi
       tar -xzf /data/local/tmp/o3-bt-venv.tar.gz -C \"\$R/opt\" 2>/dev/null || true
     fi
     rm -f /data/local/tmp/o3-bt-venv.tar.gz
+  fi
+  if [ -f /data/local/tmp/panvk-g2-preview4.tar.gz ]; then
+    mkdir -p \"\$R/usr/local/lib\"
+    tar -xzf /data/local/tmp/panvk-g2-preview4.tar.gz -C \"\$R/usr/local/lib\" 2>/dev/null || true
+    chmod 755 \"\$R/usr/local/lib/libvulkan_panfrost_g2.so\" 2>/dev/null || true
+    rm -f /data/local/tmp/panvk-g2-preview4.tar.gz
   fi
   mv /data/local/tmp/o3-hypr-launch \"\$R/usr/local/bin/o3-hypr-launch\"
   mv /data/local/tmp/o3-exit \"\$R/usr/local/bin/o3-exit\"

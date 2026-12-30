@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Valve Native ARM64 Linux Steam + Proton ARM64 / GE-Proton11-20-aarch64 + Native PanVK
+# Global scaling follows Hyprland DSI-1 scale=2 automatically (xwayland.force_zero_scaling = false).
+unset VTEST_SOCKET_NAME VN_PERF
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+if [ -z "$DISPLAY" ]; then
+  XSOCK=$(ls /tmp/.X11-unix/ 2>/dev/null | head -n1)
+  export DISPLAY=":${XSOCK#X}"
+  [ "$DISPLAY" = ":" ] && export DISPLAY=:0
+fi
+
+# Native Mali-G2 PanVK Vulkan for Proton / DXVK / Native Linux games
+export VK_ICD_FILENAMES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+export VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
+# Lock DXVK to FIFO so games never trigger VK_PRESENT_MODE_IMMEDIATE_KHR Hyprland SIGABRT
+export DXVK_CONFIG="${DXVK_CONFIG:-dxgi.syncInterval = 1}"
+export DXVK_STATE_CACHE_PATH="$HOME/Games/.dxvk-cache"
+mkdir -p "$DXVK_STATE_CACHE_PATH"
+
+# Read FPS HUD setting from ~/.config/panvk-steam/settings.json
+SETTINGS="$HOME/.config/panvk-steam/settings.json"
+if [ -f "$SETTINGS" ] && grep -q '"hud"[[:space:]]*:[[:space:]]*false' "$SETTINGS"; then
+  unset DXVK_HUD
+else
+  export DXVK_HUD="${DXVK_HUD:-fps,devinfo,api}"
+fi
+
+# Proton ARM64 & FEX Fast JIT flags
+export PROTON_ENABLE_WAYLAND="${PROTON_ENABLE_WAYLAND:-1}"
+export PROTON_ENABLE_NTSYNC="${PROTON_ENABLE_NTSYNC:-1}"
+export FEX_TSOENABLED="${FEX_TSOENABLED:-0}"
+export FEX_VECTORTSOENABLED="${FEX_VECTORTSOENABLED:-0}"
+export FEX_MEMCPYSETTSOENABLED="${FEX_MEMCPYSETTSOENABLED:-0}"
+export FEX_HALFBARRIERTSOENABLED="${FEX_HALFBARRIERTSOENABLED:-1}"
+export FEX_MULTIBLOCK="${FEX_MULTIBLOCK:-1}"
+export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
+
+# Crisp native 3408x2272 2.0x HiDPI scaling (with Hyprland xwayland.force_zero_scaling = true)
+export STEAM_FORCE_DESKTOPUI_SCALING="${STEAM_FORCE_DESKTOPUI_SCALING:-2.0}"
+export GDK_SCALE=2
+
+# Auto-route through FlClash (127.0.0.1:7890) when active
+if (echo >/dev/tcp/127.0.0.1/7890) 2>/dev/null; then
+  export http_proxy="http://127.0.0.1:7890"
+  export https_proxy="http://127.0.0.1:7890"
+  export HTTP_PROXY="http://127.0.0.1:7890"
+  export HTTPS_PROXY="http://127.0.0.1:7890"
+  export all_proxy="http://127.0.0.1:7890"
+  export no_proxy="127.0.0.1,localhost,192.168.0.0/16,10.0.0.0/8"
+fi
+
+# Android 17 GKI sets CONFIG_SYSVIPC=n, so preload our cross-process SysV sem/shm shim
+mkdir -p /dev/shm/o3_sysvipc 2>/dev/null || true
+if [ -f /usr/local/lib/libo3_sysvipc.so ]; then
+  export LD_PRELOAD="/usr/local/lib/libo3_sysvipc.so${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
+
+# Unlock /dev/ntsync + gpufreq_top boost while Steam runs; auto-restore on exit
+sudo -n /usr/local/bin/o3-game-boost on >/dev/null 2>&1 || true
+trap 'sudo -n /usr/local/bin/o3-game-boost off >/dev/null 2>&1 || true' EXIT INT TERM
+
+exec /usr/bin/steam \
+  -forcedesktopscaling 2.0 \
+  -no-cef-sandbox -cef-disable-gpu -cef-disable-gpu-compositing -cef-disable-gpu-sandbox \
+  "$@"

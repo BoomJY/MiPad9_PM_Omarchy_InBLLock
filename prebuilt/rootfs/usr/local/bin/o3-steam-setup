@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# One-click Steam + FEX-Emu + PanVK Mali-G2 gaming setup for Xiaomi Pad 9 Pro Max (Omarchy)
+set -euo pipefail
+
+echo "=== [1/4] Checking PanVK Mali-G2 & O3 gaming shims ==="
+for f in \
+  /usr/local/lib/libvulkan_panfrost_g2.so \
+  /usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json \
+  /usr/local/lib/libo3_panvk_dxvk_compat.so \
+  /usr/share/vulkan/implicit_layer.d/o3_panvk_dxvk_compat.json \
+  /usr/local/lib/libo3_sysvipc.so \
+  /usr/local/bin/panvk-linux-steam \
+  /usr/local/bin/o3-game-boost; do
+  if [ ! -e "$f" ]; then
+    echo "ERROR: Missing $f. Please run update-o3.ps1 / update-o3.sh from the latest Release first." >&2
+    exit 1
+  fi
+done
+echo "OK: PanVK Preview 4 + DXVK compat layer + SysV IPC shim + o3-game-boost present."
+
+echo "=== [2/4] Installing official ARM64 Steam & FEX-Emu packages ==="
+sudo pacman -Sy --needed --noconfirm steam fex-emu fex-emu-rootfs-arch vulkan-tools
+
+echo "=== [3/4] Preparing ~/Games/SteamLibrary & desktop entry ==="
+mkdir -p "$HOME/Games/SteamLibrary" \
+         "$HOME/Games/.dxvk-cache" \
+         "$HOME/.local/share/Steam/compatibilitytools.d" \
+         "$HOME/.local/share/applications" \
+         "$HOME/.config/panvk-steam"
+
+cat > "$HOME/.local/share/applications/steam-panvk.desktop" <<'EOF'
+[Desktop Entry]
+Name=Steam
+GenericName=Steam 游戏平台 (Linux ARM64 原生)
+Comment=Valve 官方原生 ARM64 Linux Steam + Proton ARM64 + Native PanVK
+Exec=/usr/local/bin/panvk-linux-steam %U
+Icon=steam
+Type=Application
+Categories=Game;
+Terminal=false
+StartupNotify=true
+StartupWMClass=steam
+EOF
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+
+# Initialize default o3-steam PanVK env (FrameGen + HUD config)
+if [ -x /usr/local/bin/o3-steam ]; then
+  /usr/local/bin/o3-steam write-env >/dev/null 2>&1 || true
+fi
+
+echo "=== [4/4] Quick PanVK Vulkan self-check ==="
+if command -v vulkaninfo >/dev/null 2>&1; then
+  VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json \
+    vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverInfo|apiVersion' | head -n 6 || true
+fi
+
+echo ""
+echo "=== DONE! ==="
+echo "1. Open 'Steam' from the app launcher (or run: panvk-linux-steam)."
+echo "2. If you use FlClash (127.0.0.1:7890), panvk-linux-steam auto-routes through it."
+echo "3. In Steam -> Settings -> Storage, add and set ~/Games/SteamLibrary as default (uses /data space, not the 48GB rootfs)."
+echo "4. In Steam -> Settings -> Compatibility, enable Steam Play for all titles (Proton ARM64 / GE-Proton-aarch64)."
+echo "5. Keep VSync ON in games (default dxgi.syncInterval = 1) to prevent Hyprland immediate-present crashes."

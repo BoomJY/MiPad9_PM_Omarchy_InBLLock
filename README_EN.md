@@ -119,6 +119,7 @@ flowchart LR
 | Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
 | Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support; **no startup autostart** — launch on demand inside the session with `o3-native ai-start` / `start_llama_server.sh`, stop with `o3-native ai-stop` |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
+| Steam / PC Gaming (PanVK) | 🧪 | Isolated **PanVK Mali-G2 Preview 4** (Vulkan `1.4.363`) + DXVK compat layer (`VK_LAYER_O3_panvk_dxvk_compat`) + `libo3_sysvipc.so` + `o3-game-boost` + one-click `o3-steam-setup` for native ARM64 Steam / FEX / Proton |
 
 ---
 
@@ -146,6 +147,38 @@ Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) o
 | **Decode (t/s)** | `14.47–14.94` (NPU-only `16.33`) | `46.94` | `55.19–61.43` |
 
 - Highlights: `midaMemoryAlloc(..., flags=5)` bypasses the `~960 MiB` MCU IOVA cap; `hpc_mbox` IRQs fire exclusively on `cpu1`; `gemmMN.elf` hits `89.26 TOPS (I8×I4)` L2B-resident, while L2B Read DMA caps at `6.60 GB/s`, so the engine uses direct-TMA `matmul.elf` (`55.6–60.2 GB/s` cold DRAM) with `Down split=7` and `LMHead nsplit=16`.
+
+---
+
+## 4.5. 🎮 Steam / PC Gaming Support (Experimental PanVK Mali-G2)
+
+The repository now bundles an **isolated PanVK Mali-G2 gaming driver stack** that never interferes with desktop rendering (Hyprland / Quickshell / browsers stay on `mesa-venus-android`; PanVK is only loaded on demand via `VK_DRIVER_FILES` by game launchers):
+
+- **Included Components**:
+  - **PanVK Mali-G2 Preview 4** (`v0.1.0-preview.4`, `git-87f90f3fde`, Vulkan `1.4.363` at `/usr/local/lib/libvulkan_panfrost_g2.so`)
+  - **`VK_LAYER_O3_panvk_dxvk_compat`** (`bridges/gaming/o3_panvk_dxvk_compat.c`, opt-in via `PANVK_G2_DXVK_COMPAT=1`, shims `fillModeNonSolid` / `multiViewport` / `clip+cull` for DXVK)
+  - **`libo3_sysvipc.so`** (`bridges/gaming/o3_sysvipc_shim.c`, cross-process SysV IPC shim for Android 17 GKI kernels built with `CONFIG_SYSVIPC=n`)
+  - **`o3-game-boost`** (unlocks `/dev/ntsync`, switches Big/Prime clusters to `schedutil`, sets GPU `854 MHz` sweet-spot floor during gaming, and restores stock `xres` idle floors automatically on exit)
+
+### Quick Setup (inside Omarchy terminal)
+```bash
+o3-steam-setup
+```
+Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `~/Games/SteamLibrary` and the `Steam` app launcher entry (`/usr/local/bin/panvk-linux-steam`), and runs a quick PanVK Vulkan check.
+
+### Test Results
+| Title / Component | Status | Notes |
+| --- | :---: | --- |
+| **Valve Native ARM64 Linux Steam** | ✅ Working | Much smoother than Wine Steam; auto 2.0× HiDPI scaling, CEF GPU sandbox disabled, auto-routes through FlClash (`:7890`) when active |
+| **DX11 3D Games (e.g. *Little Nightmares*)** | ✅ Playable | **~30–40 FPS** at `1080p` low/medium with clean graphics & audio; optional PanVK FrameGen (`o3-steam toggle-framegen`) |
+| **Unity / Heavy Online Titles (e.g. *Party Animals*)** | ⚠️ Experimental | Launches with `libo3_sysvipc.so` + `-force-gfx-direct`, but heavy shader compilation / anti-cheat / complex scenes may still stutter or run at low FPS on the current PanVK preview driver |
+
+### Gaming Notes & Caveats
+1. **Keep VSync ON**: `panvk-linux-steam` enforces `dxgi.syncInterval = 1` (FIFO). Turning VSync off in-game lowers FPS and can trigger Hyprland `VK_PRESENT_MODE_IMMEDIATE_KHR` aborts.
+2. **Install games into `~/Games/SteamLibrary`**: `rootfs.img` is 48 GB; add and set `~/Games/SteamLibrary` as default in Steam Settings → Storage so games use the tablet's `/data` space.
+3. **Proxy / Login**: Start **FlClash** (`127.0.0.1:7890`) with Steam routing enabled if QR login or store fails (`panvk-linux-steam` auto-detects `:7890`).
+4. **Compatibility & Launch Options**: Enable Steam Play for all titles in Steam Settings → Compatibility (Proton ARM64 or `GE-Proton-aarch64`). For Unity titles that hang or black-screen, add `-force-gfx-direct` (and `FEX_TSOENABLED=1 %command%` if needed).
+5. **Resolution & Thermals**: Stick to **`720p–1080p`** for 3D games; `mi_thermald` hardware thermal protection stays active, so avoid heavy gaming while fast-charging.
 
 ---
 

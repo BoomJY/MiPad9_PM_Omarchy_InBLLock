@@ -1,0 +1,7 @@
+#!/bin/sh
+unset VTEST_SOCKET_NAME VN_PERF
+export VK_ICD_FILENAMES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+export VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
+export MESA_LOADER_DRIVER_OVERRIDE=zink
+export GALLIUM_DRIVER=zink
+exec "$@"

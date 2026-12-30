@@ -78,13 +78,23 @@ foreach ($pl in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub")) {
   }
 }
 
-# Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures
-foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "omarchy-osk-toggle", "o3-hub")) {
+# Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures + PanVK Steam Gaming Stack
+foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam")) {
   $bp = Join-Path $ROOT "prebuilt\rootfs\usr\local\bin\$b"
   if (Test-Path $bp) { Invoke-Adb push $bp "$STAGE/scripts/$b" | Out-Null }
 }
 $tg = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\o3-tablet\touch-gestures.py"
 if (Test-Path $tg) { Invoke-Adb push $tg "$STAGE/scripts/touch-gestures.py" | Out-Null }
+foreach ($lib in @("libo3_panvk_dxvk_compat.so", "libo3_sysvipc.so")) {
+  $lp = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\$lib"
+  if (Test-Path $lp) { Invoke-Adb push $lp "$STAGE/scripts/$lib" | Out-Null }
+}
+$icd = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\panvk-g2\panfrost_g2_icd.aarch64.json"
+if (Test-Path $icd) { Invoke-Adb push $icd "$STAGE/scripts/panfrost_g2_icd.aarch64.json" | Out-Null }
+$lay = Join-Path $ROOT "prebuilt\rootfs\usr\share\vulkan\implicit_layer.d\o3_panvk_dxvk_compat.json"
+if (Test-Path $lay) { Invoke-Adb push $lay "$STAGE/scripts/o3_panvk_dxvk_compat.json" | Out-Null }
+$ptar = Join-Path $ROOT "prebuilt\archives\panvk-g2-preview4.tar.gz"
+if (Test-Path $ptar) { Invoke-Adb push $ptar "$STAGE/scripts/panvk-g2-preview4.tar.gz" | Out-Null }
 
 # Built-in AI AGENTS.md & default skills
 $aiAgents = Join-Path $ROOT "scripts\ai\AGENTS.md"
@@ -172,10 +182,20 @@ inst() {
 for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart \
-         o3-bluez-shim o3-vkbd o3-osk o3-osk-watch omarchy-osk-toggle o3-hub; do
+         o3-bluez-shim o3-vkbd o3-osk o3-osk-watch omarchy-osk-toggle o3-hub \
+         o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
 done
 inst "$STAGE/scripts/touch-gestures.py" "$R/usr/local/lib/o3-tablet/touch-gestures.py" 755 "0:0"
+inst "$STAGE/scripts/libo3_panvk_dxvk_compat.so" "$R/usr/local/lib/libo3_panvk_dxvk_compat.so" 755 "0:0"
+inst "$STAGE/scripts/libo3_sysvipc.so" "$R/usr/local/lib/libo3_sysvipc.so" 755 "0:0"
+inst "$STAGE/scripts/panfrost_g2_icd.aarch64.json" "$R/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json" 644 "0:0"
+inst "$STAGE/scripts/o3_panvk_dxvk_compat.json" "$R/usr/share/vulkan/implicit_layer.d/o3_panvk_dxvk_compat.json" 644 "0:0"
+if [ -f "$STAGE/scripts/panvk-g2-preview4.tar.gz" ]; then
+  mkdir -p "$R/usr/local/lib"
+  tar -xzf "$STAGE/scripts/panvk-g2-preview4.tar.gz" -C "$R/usr/local/lib" 2>/dev/null || true
+  chmod 755 "$R/usr/local/lib/libvulkan_panfrost_g2.so" 2>/dev/null || true
+fi
 inst "$STAGE/scripts/o3-venus.sh" "$R/etc/profile.d/o3-venus.sh" 644 "0:0"
 
 for f in omarchy-brightness-keyboard omarchy-brightness-display; do
