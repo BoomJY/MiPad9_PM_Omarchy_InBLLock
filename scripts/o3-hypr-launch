@@ -15,7 +15,13 @@ fi
 # The touchpad of the floating keyboard needs libinput to ignore its pressure axis (see
 # /usr/local/lib/o3-nopressure.c). The session's children inherit the variable; the library only
 # touches one ioctl on that one device.
-export LD_PRELOAD=/usr/local/lib/o3-nopressure.so${LD_PRELOAD:+:$LD_PRELOAD}
+# o3-aq-drm-shim.so suppresses Aquamarine's per-frame initMgpu() retry on single-GPU Venus/Zink
+# sessions (its EGLDevice exposes no DRM file, so the retry can never succeed and spams errors).
+_pre=""
+[ -f /usr/local/lib/o3-nopressure.so ] && _pre="/usr/local/lib/o3-nopressure.so"
+[ -f /usr/local/lib/o3-aq-drm-shim.so ] && _pre="${_pre:+$_pre:}/usr/local/lib/o3-aq-drm-shim.so"
+[ -n "$_pre" ] && export LD_PRELOAD="${_pre}${LD_PRELOAD:+:$LD_PRELOAD}"
+unset _pre
 
 # Start background session daemons if installed.
 _logs=/run/o3-logs

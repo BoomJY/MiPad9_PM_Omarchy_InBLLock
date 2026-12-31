@@ -116,7 +116,7 @@ fi
   B=/data/local/omarchy
   if [ -d /data/local/tmp/o3_prebuilt_rootfs ]; then
     cp -a /data/local/tmp/o3_prebuilt_rootfs/. \"\$R/\"
-    chmod 755 \"\$R/home/droid/.local/bin/\"* \"\$R/usr/local/bin/\"* \"\$R/home/droid/Projects/MiPad-omarchy-dive/bin/\"* 2>/dev/null || true
+    chmod 755 \"\$R/home/droid/.local/bin/\"* \"\$R/usr/local/bin/\"* \"\$R/home/droid/Projects/MiPad-omarchy-dive/bin/\"* \"\$R/usr/local/lib/\"*.so 2>/dev/null || true
     chown -R 1000:982 \"\$R/home/droid/.local\" \"\$R/home/droid/Projects\" 2>/dev/null || true
     rm -rf /data/local/tmp/o3_prebuilt_rootfs
   fi

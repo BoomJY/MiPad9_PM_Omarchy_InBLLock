@@ -169,10 +169,12 @@ PROFILES = {
         },
     },
     # Full performance: compiling, backtests, heavy GPU/AI workloads.
+    # Keep gpufreq_core at the 854 MHz sweet-spot floor (full 1593.6 MHz ceiling) so 3.4K@120Hz
+    # compositing/animations never dip to the 238 MHz idle step (measured +3.5% frame throughput).
     "performance": {
         "sconfig": "9",
         "gpu_policy": "1",
-        "gpu_min_freq": "238740000",
+        "gpu_min_freq": "854400000",
         "gpu_max_freq": "1593600000",
         "gpu_top_gov": "performance",
         "gpu_polling_ms": "5",

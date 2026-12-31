@@ -108,7 +108,7 @@ if (Test-Path $diveDir) {
 }
 $tg = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\o3-tablet\touch-gestures.py"
 if (Test-Path $tg) { Invoke-Adb push $tg "$STAGE/scripts/touch-gestures.py" | Out-Null }
-foreach ($lib in @("libo3_panvk_dxvk_compat.so", "libo3_sysvipc.so")) {
+foreach ($lib in @("libo3_panvk_dxvk_compat.so", "libo3_sysvipc.so", "libo3_vk_divisor_compat.so", "o3-aq-drm-shim.so")) {
   $lp = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\$lib"
   if (Test-Path $lp) { Invoke-Adb push $lp "$STAGE/scripts/$lib" | Out-Null }
 }
@@ -116,6 +116,8 @@ $icd = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\panvk-g2\panfrost_g2_icd.a
 if (Test-Path $icd) { Invoke-Adb push $icd "$STAGE/scripts/panfrost_g2_icd.aarch64.json" | Out-Null }
 $lay = Join-Path $ROOT "prebuilt\rootfs\usr\share\vulkan\implicit_layer.d\o3_panvk_dxvk_compat.json"
 if (Test-Path $lay) { Invoke-Adb push $lay "$STAGE/scripts/o3_panvk_dxvk_compat.json" | Out-Null }
+$layDiv = Join-Path $ROOT "prebuilt\rootfs\usr\share\vulkan\implicit_layer.d\o3_vk_divisor_compat.json"
+if (Test-Path $layDiv) { Invoke-Adb push $layDiv "$STAGE/scripts/o3_vk_divisor_compat.json" | Out-Null }
 $ptar = Join-Path $ROOT "prebuilt\archives\panvk-g2-preview4.tar.gz"
 if (Test-Path $ptar) { Invoke-Adb push $ptar "$STAGE/scripts/panvk-g2-preview4.tar.gz" | Out-Null }
 
@@ -221,8 +223,11 @@ done
 inst "$STAGE/scripts/touch-gestures.py" "$R/usr/local/lib/o3-tablet/touch-gestures.py" 755 "0:0"
 inst "$STAGE/scripts/libo3_panvk_dxvk_compat.so" "$R/usr/local/lib/libo3_panvk_dxvk_compat.so" 755 "0:0"
 inst "$STAGE/scripts/libo3_sysvipc.so" "$R/usr/local/lib/libo3_sysvipc.so" 755 "0:0"
+inst "$STAGE/scripts/libo3_vk_divisor_compat.so" "$R/usr/local/lib/libo3_vk_divisor_compat.so" 755 "0:0"
+inst "$STAGE/scripts/o3-aq-drm-shim.so" "$R/usr/local/lib/o3-aq-drm-shim.so" 755 "0:0"
 inst "$STAGE/scripts/panfrost_g2_icd.aarch64.json" "$R/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json" 644 "0:0"
 inst "$STAGE/scripts/o3_panvk_dxvk_compat.json" "$R/usr/share/vulkan/implicit_layer.d/o3_panvk_dxvk_compat.json" 644 "0:0"
+inst "$STAGE/scripts/o3_vk_divisor_compat.json" "$R/usr/share/vulkan/implicit_layer.d/o3_vk_divisor_compat.json" 644 "0:0"
 if [ -f "$STAGE/scripts/panvk-g2-preview4.tar.gz" ]; then
   mkdir -p "$R/usr/local/lib"
   tar -xzf "$STAGE/scripts/panvk-g2-preview4.tar.gz" -C "$R/usr/local/lib" 2>/dev/null || true

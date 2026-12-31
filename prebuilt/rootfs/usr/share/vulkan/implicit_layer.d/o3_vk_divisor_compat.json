@@ -1,0 +1,21 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_O3_vk_divisor_compat",
+    "type": "GLOBAL",
+    "library_path": "/usr/local/lib/libo3_vk_divisor_compat.so",
+    "api_version": "1.4.345",
+    "implementation_version": "1",
+    "description": "O3 Venus vertex attribute divisor compatibility layer (maps VK_EXT_vertex_attribute_divisor to VK_KHR_vertex_attribute_divisor for vkd3d-proton/DX12)",
+    "functions": {
+      "vkGetInstanceProcAddr": "o3_vk_divisor_GetInstanceProcAddr",
+      "vkGetDeviceProcAddr": "o3_vk_divisor_GetDeviceProcAddr"
+    },
+    "enable_environment": {
+      "O3_VK_DIVISOR_COMPAT": "1"
+    },
+    "disable_environment": {
+      "DISABLE_O3_VK_DIVISOR_COMPAT": "1"
+    }
+  }
+}

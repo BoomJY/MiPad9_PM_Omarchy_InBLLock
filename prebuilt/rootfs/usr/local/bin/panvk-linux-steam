@@ -26,7 +26,8 @@ if [ "$DRIVER" = "venus-rt" ] && [ -S /run/venus/vtest.sock ]; then
   export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
   export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
-  export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr11}"
+  export O3_VK_DIVISOR_COMPAT="${O3_VK_DIVISOR_COMPAT:-1}"
+  export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr12}"
   export VKD3D_FEATURE_LEVEL="${VKD3D_FEATURE_LEVEL:-12_2}"
   unset PANVK_G2_FRAMEGEN PANVK_G2_HUD
 else
@@ -34,6 +35,8 @@ else
   export VK_ICD_FILENAMES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
   export VK_DRIVER_FILES=/usr/local/lib/panvk-g2/panfrost_g2_icd.aarch64.json
   export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
+  export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr12}"
+  export VKD3D_FEATURE_LEVEL="${VKD3D_FEATURE_LEVEL:-12_2}"
   # Read PanVK Preview 4 tuning (2x FrameGen, PanVK native HUD, Early-ZS)
   PANVK_ENV="$HOME/.config/panvk-steam/panvk.env"
   if [ -f "$PANVK_ENV" ]; then

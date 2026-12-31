@@ -6,6 +6,7 @@ export VTEST_SOCKET_NAME="${VTEST_SOCKET_NAME:-/run/venus/vtest.sock}"
 export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
 export PANVK_G2_DXVK_COMPAT="${PANVK_G2_DXVK_COMPAT:-1}"
-export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr11}"
+export O3_VK_DIVISOR_COMPAT="${O3_VK_DIVISOR_COMPAT:-1}"
+export VKD3D_CONFIG="${VKD3D_CONFIG:-dxr12}"
 export VKD3D_FEATURE_LEVEL="${VKD3D_FEATURE_LEVEL:-12_2}"
 exec "$@"
