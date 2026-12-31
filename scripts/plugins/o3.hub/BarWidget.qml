@@ -206,6 +206,11 @@ BarWidget {
   }
 
   function resetModifiers() {
+    // Called on every status poll while the OSK is hidden; avoid sending a
+    // duplicate RESET (virtual keyboard modifiers count as Hyprland input
+    // activity and would keep the session from ever going idle).
+    if (root.shiftMode === 0 && !root.ctrlHeld && !root.altHeld && !root.superHeld)
+      return
     root.shiftMode = 0
     root.ctrlHeld = false
     root.altHeld = false

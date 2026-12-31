@@ -49,6 +49,13 @@ static struct zwp_virtual_keyboard_v1 *g_vkbd = NULL;
 
 static uint32_t g_mods_depressed = 0;
 static uint32_t g_mods_locked = 0;
+// Last modifier state actually sent to the compositor.  Every
+// zwp_virtual_keyboard_v1.modifiers request counts as user input activity in
+// Hyprland and resets its idle timer, so repeated identical updates (e.g. the
+// OSK bar widgets sending RESET on every 220 ms state poll) must be dropped.
+static uint32_t g_sent_mods_depressed = 0;
+static uint32_t g_sent_mods_locked = 0;
+static bool g_sent_mods_valid = false;
 
 static void on_sig(int s) {
     (void)s;
@@ -132,7 +139,13 @@ static int upload_keymap(void) {
 }
 
 static void send_mods(uint32_t depressed, uint32_t locked) {
+    if (g_sent_mods_valid && depressed == g_sent_mods_depressed && locked == g_sent_mods_locked)
+        return;
     zwp_virtual_keyboard_v1_modifiers(g_vkbd, depressed, 0, locked, 0);
+    wl_display_flush(g_display);
+    g_sent_mods_depressed = depressed;
+    g_sent_mods_locked = locked;
+    g_sent_mods_valid = true;
 }
 
 static void handle_line(const char *line, int reply_fd) {
@@ -189,7 +202,6 @@ static void handle_line(const char *line, int reply_fd) {
         g_mods_depressed = 0;
         g_mods_locked = 0;
         send_mods(0, 0);
-        wl_display_flush(g_display);
         return;
     }
 }

@@ -68,6 +68,7 @@ cleanup() {
   pkill -9 -u "$SUID_" -x quickshell 2>/dev/null
   pkill -f '[o]3-lid-watch' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
+  pkill -f '[o]3-mem-guard' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-gaze-detect' 2>/dev/null
   pkill -f '[o]3-fast-charge' 2>/dev/null
@@ -194,6 +195,12 @@ if [ -x /usr/lib/upowerd ] && ! pgrep -x upowerd >/dev/null 2>&1; then
 fi
 if [ -x /usr/local/bin/o3-powerd ] && ! pgrep -f "[o]3-powerd" >/dev/null 2>&1; then
   nohup /usr/local/bin/o3-powerd >>/run/o3-logs/powerd.log 2>&1 </dev/null &
+fi
+# Read-only memory monitor: samples MemAvailable/swap/zram/slab/oom_kill into
+# /run/o3-logs/mem-guard.log and dumps top-RSS + slab breakdown on low-memory or
+# oom_kill events. Never changes sysctls or zram sizing.
+if [ -x /usr/local/bin/o3-mem-guard ] && ! pgrep -f "[o]3-mem-guard" >/dev/null 2>&1; then
+  nohup /usr/local/bin/o3-mem-guard >>/run/o3-logs/mem-guard.err 2>&1 </dev/null &
 fi
 if [ -x /usr/local/bin/o3-fast-charge ] && ! pgrep -f "[o]3-fast-charge" >/dev/null 2>&1; then
   nohup /usr/local/bin/o3-fast-charge daemon >>/run/o3-logs/fast-charge.log 2>&1 < /dev/null &

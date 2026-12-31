@@ -32,6 +32,8 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <linux/input.h>
+#include <poll.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -669,6 +671,158 @@ static int screen_is_active(void) {
     return 1;
 }
 
+/* Persistent non-blocking socket to Hyprland's event socket (.socket2.sock).
+ * Used to detect user input so the camera can go to sleep when nobody has
+ * touched the screen for a while, and wake up immediately on any input. */
+static int g_hypr_ev_fd = -1;
+static char g_hypr_ev_buf[2048];
+static size_t g_hypr_ev_len = 0;
+
+static void hypr_events_connect(void) {
+    if (g_hypr_ev_fd >= 0) return;
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    if (!xdg || !xdg[0]) xdg = "/run/user/1000";
+    char hypr_dir[256];
+    snprintf(hypr_dir, sizeof(hypr_dir), "%s/hypr", xdg);
+    DIR *d = opendir(hypr_dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char sock[512];
+        snprintf(sock, sizeof(sock), "%s/%s/.socket2.sock", hypr_dir, de->d_name);
+        if (access(sock, F_OK) != 0) continue;
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) continue;
+        struct sockaddr_un un;
+        memset(&un, 0, sizeof(un));
+        un.sun_family = AF_UNIX;
+        snprintf(un.sun_path, sizeof(un.sun_path), "%s", sock);
+        if (connect(fd, (struct sockaddr *)&un, sizeof(un)) == 0) {
+            int fl = fcntl(fd, F_GETFL, 0);
+            if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+            g_hypr_ev_fd = fd;
+        } else {
+            close(fd);
+        }
+        break;
+    }
+    closedir(d);
+}
+
+/* Drain pending Hyprland events. Returns true if user input activity was seen. */
+static bool hypr_events_poll_input(void) {
+    hypr_events_connect();
+    if (g_hypr_ev_fd < 0) return false;
+    bool input = false;
+    for (;;) {
+        ssize_t n = recv(g_hypr_ev_fd, g_hypr_ev_buf + g_hypr_ev_len,
+                         sizeof(g_hypr_ev_buf) - 1 - g_hypr_ev_len, MSG_DONTWAIT);
+        if (n > 0) {
+            g_hypr_ev_len += (size_t)n;
+            g_hypr_ev_buf[g_hypr_ev_len] = '\0';
+            char *start = g_hypr_ev_buf;
+            char *nl;
+            while ((nl = strchr(start, '\n')) != NULL) {
+                *nl = '\0';
+                /* Hyprland's IPC socket2 emits "event>>data" lines (older
+                 * versions used "event:data"), so match the event name prefix
+                 * at the start of each line instead of a hard-coded colon. */
+                if (strncmp(start, "touchdown", 9) == 0 ||
+                    strncmp(start, "touchup", 7) == 0 ||
+                    strncmp(start, "mousedown", 9) == 0 ||
+                    strncmp(start, "mouseup", 7) == 0 ||
+                    strncmp(start, "keyboard", 8) == 0 ||
+                    strncmp(start, "swipebegin", 10) == 0 ||
+                    strncmp(start, "pinchbegin", 10) == 0)
+                    input = true;
+                start = nl + 1;
+            }
+            size_t rem = g_hypr_ev_len - (size_t)(start - g_hypr_ev_buf);
+            if (rem > 0 && start != g_hypr_ev_buf) memmove(g_hypr_ev_buf, start, rem);
+            g_hypr_ev_len = rem;
+        } else if (n == 0) {
+            close(g_hypr_ev_fd);
+            g_hypr_ev_fd = -1;
+            break;
+        } else {
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                close(g_hypr_ev_fd);
+                g_hypr_ev_fd = -1;
+            }
+            break;
+        }
+    }
+    return input;
+}
+
+/* Direct evdev input monitor.  Hyprland's .socket2.sock on this build does
+ * not emit key/touch/mouse events, so watch /dev/input/event* for real user
+ * input (key press, touch contact, stylus) to wake the camera from idle. */
+#define MAX_EVDEV 64
+static int g_evdev_fds[MAX_EVDEV];   /* device node index -> fd (-1 = closed) */
+static bool g_evdev_scanned = false;
+static double g_evdev_last_scan = 0.0;
+
+static void evdev_scan(bool initial) {
+    for (int i = 0; i < MAX_EVDEV; i++) {
+        if (g_evdev_fds[i] >= 0) continue;
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        g_evdev_fds[i] = fd;
+    }
+    g_evdev_scanned = true;
+    g_evdev_last_scan = now_sec();
+    (void)initial;
+}
+
+static void evdev_open_all(void) {
+    for (int i = 0; i < MAX_EVDEV; i++) g_evdev_fds[i] = -1;
+    evdev_scan(true);
+}
+
+static void evdev_close_all(void) {
+    for (int i = 0; i < MAX_EVDEV; i++) {
+        if (g_evdev_fds[i] >= 0) close(g_evdev_fds[i]);
+        g_evdev_fds[i] = -1;
+    }
+    g_evdev_scanned = false;
+}
+
+/* Drain pending evdev events. Returns true on key press / new touch contact. */
+static bool evdev_poll_input(void) {
+    if (!g_evdev_scanned) evdev_open_all();
+    else if (now_sec() - g_evdev_last_scan >= 2.0) evdev_scan(false);
+    bool input = false;
+    struct input_event ev;
+    for (int i = 0; i < MAX_EVDEV; i++) {
+        int fd = g_evdev_fds[i];
+        if (fd < 0) continue;
+        for (;;) {
+            ssize_t n = read(fd, &ev, sizeof(ev));
+            if (n == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_KEY && ev.value == 1) {
+                    input = true;
+                } else if (ev.type == EV_ABS) {
+                    if (ev.code == ABS_MT_TRACKING_ID && ev.value >= 0) input = true;
+                    else if (ev.code == ABS_PRESSURE && ev.value > 0) input = true;
+                }
+                continue;
+            }
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            if (n < 0 && errno == EINTR) continue;
+            /* ENODEV / EIO / EOF: device was removed (uinput destroy, hotplug).
+             * Close it so the periodic rescan can reopen a reused event index. */
+            close(fd);
+            g_evdev_fds[i] = -1;
+            break;
+        }
+    }
+    return input;
+}
+
 int main(int argc, char **argv) {
     const char *face_xml = "/home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml";
     const char *eye_xml = "/home/droid/.local/share/o3-gaze/haarcascade_eye.xml";
@@ -681,6 +835,10 @@ int main(int argc, char **argv) {
     int pace_ms = 350;
     int max_frames = 3;
     bool do_daemon = false;
+    /* Sleep mode: keep the camera sensor powered off while there has been no
+     * user input / face for this many seconds (0 = always stream).  Any
+     * Hyprland input event wakes the loop and reconnects immediately. */
+    int idle_sleep_sec = 30;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--face") == 0 && i + 1 < argc) face_xml = argv[++i];
@@ -693,6 +851,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--slow-interval-ms") == 0 && i + 1 < argc) slow_interval_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--pace-ms") == 0 && i + 1 < argc) pace_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--max-frames") == 0 && i + 1 < argc) max_frames = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--idle-sleep") == 0 && i + 1 < argc) idle_sleep_sec = atoi(argv[++i]);
         else if (strcmp(argv[i], "--daemon") == 0) do_daemon = true;
     }
     if (slow_interval_ms < interval_ms) slow_interval_ms = interval_ms;
@@ -748,14 +907,74 @@ int main(int argc, char **argv) {
         int hold_eyes = 0;
         double absent_since = 0.0;
         bool have_absent_since = false;
+        /* Camera sleep state: after idle_sleep_sec without face or input, keep
+         * the camera sensor completely closed until the next user input. */
+        double last_user_activity = now_sec();
+        double camera_sleep_since = 0.0;
+        bool camera_sleeping = false;
+        double last_sleep_log = 0.0;
 
         while (g_running) {
             if (!screen_is_active()) {
                 present = false; consec_raw_face = 0; consec_miss = 0;
                 last_face_seen = last_raw_face = last_look_seen = 0.0;
                 have_absent_since = false;
+                camera_sleeping = false;
+                camera_sleep_since = 0.0;
+                last_user_activity = now_sec();
                 write_json_state_full(state_path, &empty, now_sec(), false, false, 0.0f);
                 usleep(600 * 1000);
+                continue;
+            }
+            if (hypr_events_poll_input() || evdev_poll_input()) {
+                last_user_activity = now_sec();
+                if (camera_sleeping) {
+                    camera_sleeping = false;
+                    camera_sleep_since = 0.0;
+                    present = false; consec_raw_face = 0; consec_miss = 0;
+                    last_face_seen = last_raw_face = last_look_seen = 0.0;
+                    have_absent_since = false;
+                }
+            }
+            if (idle_sleep_sec > 0 && !camera_sleeping && present == false &&
+                now_sec() - last_user_activity >= (double)idle_sleep_sec) {
+                camera_sleeping = true;
+                camera_sleep_since = now_sec();
+                if (camera_sleep_since - last_sleep_log >= 30.0) {
+                    last_sleep_log = camera_sleep_since;
+                    fprintf(stderr, "[gaze] idle for %.0fs, camera sleeping\n",
+                            (double)idle_sleep_sec);
+                }
+            }
+            if (camera_sleeping) {
+                /* Camera closed.  Keep reporting a healthy (available) state
+                 * with face=false so auto-brightness keeps its absent-eco dim
+                 * active; wake immediately when any user input arrives. */
+                double now = now_sec();
+                float absent_s = have_absent_since ? (float)(now - absent_since) : 0.0f;
+                write_json_state_full(state_path, &empty, now, true, false, absent_s);
+                /* Do not drain evdev here: the loop top calls
+                 * evdev_poll_input() to detect/wake; poll() below blocks
+                 * until an event arrives or the 400ms rescan tick elapses. */
+                struct pollfd pfds[MAX_EVDEV + 1];
+                int nfds = 0;
+                if (g_hypr_ev_fd >= 0) {
+                    pfds[nfds].fd = g_hypr_ev_fd;
+                    pfds[nfds].events = POLLIN;
+                    pfds[nfds].revents = 0;
+                    nfds++;
+                }
+                for (int i = 0; i < MAX_EVDEV && nfds < MAX_EVDEV + 1; i++) {
+                    if (g_evdev_fds[i] < 0) continue;
+                    pfds[nfds].fd = g_evdev_fds[i];
+                    pfds[nfds].events = POLLIN;
+                    pfds[nfds].revents = 0;
+                    nfds++;
+                }
+                /* Loop with a short timeout: evdev fds are polled for wake, and
+                 * a 400ms tick lets new input devices (keyboard attach, uinput)
+                 * be picked up by the periodic rescan. */
+                poll(pfds, (nfds_t)nfds, 400);
                 continue;
             }
             int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -796,6 +1015,15 @@ int main(int argc, char **argv) {
             if (!nv12) { close(fd); break; }
             double last_analyze = 0.0;
             while (g_running && screen_is_active()) {
+                /* Wake promptly on user input even mid-stream so presence/boost
+                 * reacts immediately. */
+                if (hypr_events_poll_input() || evdev_poll_input()) {
+                    last_user_activity = now_sec();
+                }
+                struct pollfd wfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+                int pr = poll(&wfd, 1, 300);
+                if (pr == 0) continue;
+                if (pr < 0) { if (errno == EINTR) continue; break; }
                 uint32_t flen = 0;
                 if (recv_all(fd, &flen, 4) != 0 || flen != fbytes) break;
                 if (recv_all(fd, nv12, fbytes) != 0) break;
@@ -811,6 +1039,7 @@ int main(int argc, char **argv) {
                 raw.raw_score = raw.score;
                 bool raw_look = raw.face && raw.score >= 0.60f && (raw.eyes >= 1 || raw.score >= 0.68f);
                 if (raw.face) {
+                    last_user_activity = now;   /* face counts as activity */
                     consec_raw_face++;
                     consec_miss = 0;
                     last_raw_face = now;
@@ -848,6 +1077,12 @@ int main(int argc, char **argv) {
                     }
                 } else {
                     if (!have_absent_since) { absent_since = now; have_absent_since = true; }
+                    /* Nobody present and no input: drop the camera connection
+                     * once idle_sleep_sec has elapsed so the sensor powers off. */
+                    if (idle_sleep_sec > 0 &&
+                        now - last_user_activity >= (double)idle_sleep_sec) {
+                        break;
+                    }
                 }
                 bool looking = present && last_look_seen > 0.0 && (now - last_look_seen <= 2.8);
                 float absent_s = 0.0f;

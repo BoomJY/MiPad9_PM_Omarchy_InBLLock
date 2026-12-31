@@ -100,6 +100,11 @@ BarWidget {
   }
 
   function resetModifiers() {
+    // Only send a RESET when a modifier is actually held: this is called on
+    // every 220 ms status poll while the OSK is hidden, and each virtual
+    // keyboard modifiers event resets Hyprland's idle timers.
+    if (root.shiftMode === 0 && !root.ctrlHeld && !root.altHeld && !root.superHeld)
+      return
     root.shiftMode = 0
     root.ctrlHeld = false
     root.altHeld = false

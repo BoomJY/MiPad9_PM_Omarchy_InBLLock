@@ -313,7 +313,7 @@ fi
 if [ -d "$SCRIPTS_DIR" ]; then
   for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
            o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
-           o3-launch-shell o3-shell-restart o3-venus.sh; do
+           o3-launch-shell o3-shell-restart o3-venus.sh o3-mem-guard; do
     [ -f "$SCRIPTS_DIR/$f" ] || continue
     case "$f" in
       o3-venus.sh) install -m 644 "$SCRIPTS_DIR/$f" /etc/profile.d/o3-venus.sh; sed -i 's/\r$//' /etc/profile.d/o3-venus.sh ;;

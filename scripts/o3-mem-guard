@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""o3-mem-guard - read-only session memory monitor for the XRING O3 container.
+
+Samples /proc/meminfo, /proc/vmstat, /proc/pressure/memory and zram stats on a
+fixed interval, appends a compact history line to /run/o3-logs/mem-guard.log
+(rotated at 4 MiB) and writes the latest summary to /tmp/o3_mem_guard_state.json.
+
+Whenever MemAvailable falls below --low-pct of MemTotal, swap is nearly full,
+or the kernel oom_kill counter increases, it appends an EVENT block with the
+top RSS processes (including oom_score_adj) and the largest unreclaimable slab
+caches so an OOM kill can be diagnosed after the fact.
+
+It is strictly read-only: it never writes sysctls, zram disksize or
+oom_score_adj.
+
+Usage:
+  o3-mem-guard [--interval 10] [--low-pct 12] [--log PATH] [--state PATH]
+  o3-mem-guard --status     one-line summary (exit 1 if below threshold)
+  o3-mem-guard --report     human-readable current breakdown
+  o3-mem-guard --once       JSON snapshot of the current state
+"""
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+
+DEFAULT_LOG = os.environ.get("O3_MEM_GUARD_LOG", "/run/o3-logs/mem-guard.log")
+DEFAULT_STATE = "/tmp/o3_mem_guard_state.json"
+PRESSURE_MEM = "/proc/pressure/memory"
+
+
+def read_meminfo():
+    out = {}
+    try:
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].endswith(":"):
+                    try:
+                        out[parts[0][:-1]] = int(parts[1])
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return out
+
+
+def read_vmstat():
+    out = {}
+    try:
+        with open("/proc/vmstat", "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2:
+                    k = parts[0]
+                    if k in ("oom_kill", "pswpin", "pswpout", "pgmajfault", "pgalloc_dma32"):
+                        try:
+                            out[k] = int(parts[1])
+                        except ValueError:
+                            pass
+    except OSError:
+        pass
+    return out
+
+
+def read_pressure():
+    """Return PSI memory some/full avg10 values if the kernel exposes them."""
+    out = {}
+    try:
+        with open(PRESSURE_MEM, "r") as f:
+            for line in f:
+                parts = line.split()
+                if not parts:
+                    continue
+                kind = parts[0]
+                for tok in parts[1:]:
+                    if tok.startswith("avg10="):
+                        try:
+                            out[kind + "_avg10"] = float(tok.split("=", 1)[1])
+                        except ValueError:
+                            pass
+    except OSError:
+        pass
+    return out
+
+
+def read_swaps():
+    out = []
+    try:
+        with open("/proc/swaps", "r") as f:
+            next(f, None)
+            for line in f:
+                p = line.split()
+                if len(p) >= 4:
+                    out.append({"name": p[0], "type": p[1], "size_kb": int(p[2]), "used_kb": int(p[3])})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def read_zram():
+    """Read per-device zram stats if the kernel exposes them."""
+    devs = []
+    try:
+        names = sorted(n for n in os.listdir("/sys/block") if n.startswith("zram"))
+    except OSError:
+        return devs
+    for n in names:
+        d = {"name": n}
+        try:
+            with open("/sys/block/%s/disksize" % n) as f:
+                d["disksize_bytes"] = int(f.read().strip())
+        except (OSError, ValueError):
+            pass
+        try:
+            with open("/sys/block/%s/comp_algorithm" % n) as f:
+                alg = f.read().strip()
+            d["algorithm"] = alg
+        except OSError:
+            pass
+        try:
+            with open("/sys/block/%s/mm_stat" % n) as f:
+                vals = [int(x) for x in f.read().split()]
+            if len(vals) >= 3:
+                # orig_data_size, compr_data_size, mem_used_total (bytes)
+                d["orig_bytes"] = vals[0]
+                d["compr_bytes"] = vals[1]
+                d["mem_used_bytes"] = vals[2]
+        except (OSError, ValueError):
+            pass
+        devs.append(d)
+    return devs
+
+
+def read_top_procs(limit=12):
+    procs = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return procs
+    for pid in pids:
+        try:
+            name = ""
+            rss = 0
+            adj = 0
+            with open("/proc/%s/status" % pid, "r") as f:
+                for line in f:
+                    if line.startswith("Name:"):
+                        name = line.split(":", 1)[1].strip()
+                    elif line.startswith("VmRSS:"):
+                        rss = int(line.split()[1])
+                    elif line.startswith("oom_score_adj:"):
+                        adj = int(line.split()[1])
+            if rss > 0:
+                procs.append({"pid": int(pid), "name": name, "rss_kb": rss, "oom_score_adj": adj})
+        except (OSError, ValueError):
+            continue
+    procs.sort(key=lambda p: p["rss_kb"], reverse=True)
+    return procs[:limit]
+
+
+def read_top_slab(limit=8):
+    rows = []
+    try:
+        with open("/proc/slabinfo", "r") as f:
+            next(f, None)
+            next(f, None)
+            for line in f:
+                p = line.split()
+                if len(p) >= 4:
+                    try:
+                        objsz = int(p[3])
+                        num_objs = int(p[2])
+                        rows.append({"name": p[0], "active_objs": int(p[1]), "num_objs": num_objs,
+                                     "objsize": objsz, "kb": num_objs * objsz // 1024})
+                    except ValueError:
+                        pass
+    except OSError:
+        return rows
+    rows.sort(key=lambda r: r["kb"], reverse=True)
+    return rows[:limit]
+
+
+def snapshot(low_pct=12.0, swap_low_pct=5.0):
+    mi = read_meminfo()
+    vm = read_vmstat()
+    psi = read_pressure()
+    swaps = read_swaps()
+    zram = read_zram()
+
+    total = mi.get("MemTotal", 0)
+    avail = mi.get("MemAvailable", 0)
+    swap_total = mi.get("SwapTotal", 0)
+    swap_free = mi.get("SwapFree", 0)
+    low_avail = 0 < total and avail < total * low_pct / 100.0
+    low_swap = swap_total > 0 and swap_free < swap_total * swap_low_pct / 100.0
+    return {
+        "ts": time.time(),
+        "iso": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "uptime": _uptime(),
+        "mem_total_kb": total,
+        "mem_free_kb": mi.get("MemFree", 0),
+        "mem_available_kb": avail,
+        "mem_avail_pct": round(100.0 * avail / total, 1) if total else 0.0,
+        "swap_total_kb": swap_total,
+        "swap_free_kb": swap_free,
+        "swap_used_kb": max(0, swap_total - swap_free),
+        "slab_kb": mi.get("Slab", 0),
+        "sreclaimable_kb": mi.get("SReclaimable", 0),
+        "sunreclaim_kb": mi.get("SUnreclaim", 0),
+        "vmstat": vm,
+        "psi": psi,
+        "swaps": swaps,
+        "zram": zram,
+        "low": bool(low_avail or low_swap),
+        "low_avail": bool(low_avail),
+        "low_swap": bool(low_swap),
+    }
+
+
+def _uptime():
+    try:
+        with open("/proc/uptime") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0.0
+
+
+def mb(kb):
+    return "%.0fMB" % (kb / 1024.0)
+
+
+def status_line(s):
+    zr = ""
+    if s["zram"]:
+        zr = " zram=" + ",".join(
+            "%s:%s/%s" % (d["name"], mb(d.get("mem_used_bytes", 0) // 1024),
+                          mb(d.get("disksize_bytes", 0) // 1024)) for d in s["zram"])
+    psi = ""
+    if s["psi"].get("some_avg10") is not None:
+        psi = " psi_some=%.2f" % s["psi"]["some_avg10"]
+    return ("%s mem total=%s avail=%s(%.1f%%) free=%s swap=%s/%s slab=%s(unreclaim %s)%s oom=%d%s%s" % (
+        s["iso"], mb(s["mem_total_kb"]), mb(s["mem_available_kb"]), s["mem_avail_pct"],
+        mb(s["mem_free_kb"]), mb(s["swap_used_kb"]), mb(s["swap_total_kb"]),
+        mb(s["slab_kb"]), mb(s["sunreclaim_kb"]), zr, s["vmstat"].get("oom_kill", 0), psi,
+        " LOW" if s["low"] else ""))
+
+
+def event_block(s, reason):
+    lines = []
+    lines.append("EVENT %s reason=%s %s" % (s["iso"], reason, status_line(s)))
+    lines.append("  top_rss:")
+    for p in read_top_procs(12):
+        lines.append("    rss=%s adj=%d pid=%d %s" % (mb(p["rss_kb"]), p["oom_score_adj"], p["pid"], p["name"]))
+    slab = read_top_slab(8)
+    if slab:
+        lines.append("  top_slab:")
+        for r in slab:
+            lines.append("    kb=%d objs=%d size=%d %s" % (r["kb"], r["num_objs"], r["objsize"], r["name"]))
+    return "\n".join(lines) + "\n"
+
+
+def rotate_log(path, max_bytes=4 * 1024 * 1024):
+    try:
+        if os.path.getsize(path) >= max_bytes:
+            with open(path, "rb") as f:
+                f.seek(-max_bytes // 4, os.SEEK_END)
+                tail = f.read()
+            with open(path, "wb") as f:
+                f.write(tail)
+    except OSError:
+        pass
+
+
+def write_state(path, s):
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(s, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def run_daemon(args):
+    log_path = args.log
+    state_path = args.state
+    os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+    try:
+        logf = open(log_path, "a", buffering=1)
+        os.chmod(log_path, 0o644)
+    except OSError as e:
+        sys.stderr.write("o3-mem-guard: cannot open log %s: %s\n" % (log_path, e))
+        return 1
+    prev_oom = None
+    last_event = 0.0
+    want_stop = False
+
+    def stop_handler(signum, frame):
+        nonlocal want_stop
+        want_stop = True
+
+    signal.signal(signal.SIGTERM, stop_handler)
+    signal.signal(signal.SIGINT, stop_handler)
+
+    logf.write("%s o3-mem-guard start pid=%d interval=%ss low_pct=%.1f%% swap_low_pct=%.1f%%\n" % (
+        time.strftime("%Y-%m-%dT%H:%M:%S%z"), os.getpid(), args.interval, args.low_pct, args.swap_low_pct))
+    while not want_stop:
+        s = snapshot(args.low_pct, args.swap_low_pct)
+        oom = s["vmstat"].get("oom_kill", 0)
+        oom_delta = (oom - prev_oom) if prev_oom is not None else 0
+        prev_oom = oom
+        logf.write(status_line(s) + "\n")
+        write_state(state_path, s)
+        now = time.time()
+        reason = None
+        if oom_delta > 0:
+            reason = "oom_kill+%d" % oom_delta
+        elif s["low"] and (now - last_event >= 60.0 or last_event == 0.0):
+            reason = "low_mem" if s["low_avail"] else "low_swap"
+        if reason:
+            logf.write(event_block(s, reason))
+            last_event = now
+        rotate_log(log_path)
+        # Sleep in short slices so SIGTERM is honoured promptly.
+        slept = 0.0
+        while slept < args.interval and not want_stop:
+            time.sleep(min(1.0, args.interval - slept))
+            slept += 1.0
+    logf.write("%s o3-mem-guard stop\n" % time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    logf.close()
+    return 0
+
+
+def print_report(s):
+    print("time:      %s  (uptime %.0fs)" % (s["iso"], s["uptime"]))
+    print("memory:    total %s  free %s  available %s (%.1f%%)" % (
+        mb(s["mem_total_kb"]), mb(s["mem_free_kb"]), mb(s["mem_available_kb"]), s["mem_avail_pct"]))
+    print("swap:      used %s / total %s" % (mb(s["swap_used_kb"]), mb(s["swap_total_kb"])))
+    for sw in s["swaps"]:
+        print("  swap dev %s %s used %s / %s" % (sw["name"], sw["type"], mb(sw["used_kb"]), mb(sw["size_kb"])))
+    print("slab:      %s (reclaimable %s, unreclaimable %s)" % (
+        mb(s["slab_kb"]), mb(s["sreclaimable_kb"]), mb(s["sunreclaim_kb"])))
+    if s["psi"]:
+        print("psi mem:   " + " ".join("%s=%.2f" % (k, v) for k, v in sorted(s["psi"].items())))
+    for d in s["zram"]:
+        print("zram %s:   disksize %s  used %s  compr %s  orig %s  alg %s" % (
+            d.get("name"), mb(d.get("disksize_bytes", 0) // 1024), mb(d.get("mem_used_bytes", 0) // 1024),
+            mb(d.get("compr_bytes", 0) // 1024), mb(d.get("orig_bytes", 0) // 1024),
+            d.get("algorithm", "?")))
+    print("oom_kill:  %d   pswpin %d  pswpout %d  pgmajfault %d" % (
+        s["vmstat"].get("oom_kill", 0), s["vmstat"].get("pswpin", 0),
+        s["vmstat"].get("pswpout", 0), s["vmstat"].get("pgmajfault", 0)))
+    print("state:     %s%s" % ("LOW MEMORY" if s["low"] else "ok",
+                               " (swap low)" if s["low_swap"] else ""))
+    print("top RSS:")
+    for p in read_top_procs(12):
+        print("  %8s  adj=%-4d pid=%-6d %s" % (mb(p["rss_kb"]), p["oom_score_adj"], p["pid"], p["name"]))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Read-only memory monitor for the Omarchy container.")
+    ap.add_argument("--interval", type=float, default=10.0, help="sample interval in seconds (default 10)")
+    ap.add_argument("--low-pct", type=float, default=12.0, help="MemAvailable low threshold %% of MemTotal (default 12)")
+    ap.add_argument("--swap-low-pct", type=float, default=5.0, help="SwapFree low threshold %% of SwapTotal (default 5)")
+    ap.add_argument("--log", default=DEFAULT_LOG, help="log path (default %s)" % DEFAULT_LOG)
+    ap.add_argument("--state", default=DEFAULT_STATE, help="state JSON path (default %s)" % DEFAULT_STATE)
+    ap.add_argument("--status", action="store_true", help="print one-line status and exit (rc=1 if low)")
+    ap.add_argument("--report", action="store_true", help="print detailed current breakdown and exit")
+    ap.add_argument("--once", action="store_true", help="print JSON snapshot and exit")
+    args = ap.parse_args()
+
+    if args.status:
+        s = snapshot(args.low_pct, args.swap_low_pct)
+        print(status_line(s))
+        return 1 if s["low"] else 0
+    if args.once:
+        print(json.dumps(snapshot(args.low_pct, args.swap_low_pct), indent=2))
+        return 0
+    if args.report:
+        print_report(snapshot(args.low_pct, args.swap_low_pct))
+        return 0
+    return run_daemon(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
