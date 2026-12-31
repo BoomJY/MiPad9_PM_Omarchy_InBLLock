@@ -87,6 +87,7 @@ echo "=== [4/6] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-auto-brightness" /data/local/tmp/o3-auto-brightness
 "${ADB[@]}" push "$ROOT/scripts/o3-fast-charge" /data/local/tmp/o3-fast-charge
 "${ADB[@]}" push "$ROOT/scripts/o3-start-owed" /data/local/tmp/o3-start-owed
+"${ADB[@]}" push "$ROOT/scripts/o3-panel-idle" /data/local/tmp/o3-panel-idle
 "${ADB[@]}" push "$ROOT/scripts/o3-kbd-backlight" /data/local/tmp/o3-kbd-backlight
 "${ADB[@]}" push "$ROOT/scripts/omarchy-brightness-keyboard" /data/local/tmp/omarchy-brightness-keyboard
 "${ADB[@]}" push "$ROOT/scripts/omarchy-brightness-display" /data/local/tmp/omarchy-brightness-display
@@ -155,6 +156,7 @@ fi
   mv /data/local/tmp/o3-auto-brightness \"\$R/usr/local/bin/o3-auto-brightness\"
   mv /data/local/tmp/o3-fast-charge \"\$R/usr/local/bin/o3-fast-charge\"
   mv /data/local/tmp/o3-start-owed \"\$R/home/droid/.local/bin/o3-start-owed\"
+  mv /data/local/tmp/o3-panel-idle \"\$R/usr/local/bin/o3-panel-idle\"
   mv /data/local/tmp/o3-kbd-backlight \"\$R/usr/local/bin/o3-kbd-backlight\"
   if [ -f \"\$R/usr/bin/omarchy-brightness-keyboard\" ] && [ ! -f \"\$R/usr/bin/omarchy-brightness-keyboard.o3-orig\" ]; then
     cp -p \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/usr/bin/omarchy-brightness-keyboard.o3-orig\" 2>/dev/null || true
@@ -169,7 +171,7 @@ fi
   mv /data/local/tmp/o3-shell-restart \"\$R/usr/local/bin/o3-shell-restart\"
   mkdir -p \"\$R/etc/profile.d\"
   mv /data/local/tmp/o3-venus.sh \"\$R/etc/profile.d/o3-venus.sh\"
-  chmod 755 \"\$R/usr/local/bin/o3-patch-omarchy\" \"\$R/usr/local/bin/o3-launch-shell\" \"\$R/usr/local/bin/o3-shell-restart\" \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\" \"\$R/usr/local/bin/o3-fast-charge\"
+  chmod 755 \"\$R/usr/local/bin/o3-patch-omarchy\" \"\$R/usr/local/bin/o3-launch-shell\" \"\$R/usr/local/bin/o3-shell-restart\" \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/local/bin/o3-panel-idle\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\" \"\$R/usr/local/bin/o3-fast-charge\"
   chmod 644 \"\$R/etc/profile.d/o3-venus.sh\"
   chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\"
   mv /data/local/tmp/o3-switch-android.desktop \"\$R/home/droid/.local/share/applications/o3-switch-android.desktop\"

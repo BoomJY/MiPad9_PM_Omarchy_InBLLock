@@ -35,7 +35,7 @@ $scriptFiles = @(
   "o3-powerd", "o3-dolby", "powerprofilesctl", "flclash",
   "o3-screen-toggle", "o3-lid-watch", "o3-idle-guard",
   "o3-auto-brightness", "o3-fast-charge", "o3-start-owed",
-  "o3-kbd-backlight", "omarchy-brightness-keyboard", "omarchy-brightness-display",
+  "o3-panel-idle", "o3-kbd-backlight", "omarchy-brightness-keyboard", "omarchy-brightness-display",
   "o3-patch-omarchy", "o3-launch-shell", "o3-shell-restart",
   "o3-venus.sh", "o3-switch-android.desktop"
 )
@@ -212,7 +212,7 @@ inst() {
 
 # 3. Rootfs o3-* scripts & bridges
 for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
-         o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
+         o3-auto-brightness o3-fast-charge o3-panel-idle o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart \
          o3-bluez-shim o3-vkbd o3-osk o3-osk-watch wvkbd-mobintl \
          o3-llm o3-small-ctl.py o3-small-models \
