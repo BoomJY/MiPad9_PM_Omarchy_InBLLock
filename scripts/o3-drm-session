@@ -82,6 +82,7 @@ cleanup() {
   # and block the next session's pgrep guards (Wi-Fi UI, audio bridge, powerd, D-Bus).
   pkill -x NetworkManager 2>/dev/null
   pkill -f '^/usr/bin/wpa_supplicant' 2>/dev/null
+  while ip rule del pref 9000 lookup main 2>/dev/null; do :; done
   pkill -f '[o]3-bluez-shim' 2>/dev/null
   pkill -f '[o]3-powerd' 2>/dev/null
   pkill -x upowerd 2>/dev/null

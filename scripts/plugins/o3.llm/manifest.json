@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.llm",
+  "name": "Local AI (O3 LLM)",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "On-demand local LLM launcher for Xiaomi Pad 9 Pro Max (host proprietary Mali Vulkan & 6-core KleidiAI CPU), exposing http://127.0.0.1:8080/v1.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Local AI",
+    "description": "On-demand local LLM switcher (127.0.0.1:8080/v1)",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

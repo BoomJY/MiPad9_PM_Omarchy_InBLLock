@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.dive",
+  "name": "MiPad Omarchy Dive",
+  "version": "0.1.0",
+  "author": "O3",
+  "description": "Fast native Quickshell visual & voice desktop assistant for Xiaomi Pad 9 Pro Max running Omarchy/Hyprland.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dive",
+    "description": "MiPad Omarchy Dive visual & voice assistant",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

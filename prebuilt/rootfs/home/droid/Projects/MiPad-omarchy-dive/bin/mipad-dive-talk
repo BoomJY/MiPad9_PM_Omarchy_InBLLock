@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+SOCK="${XDG_RUNTIME_DIR:-/run/user/1000}/o3-dive.sock"
+if ! python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect('$SOCK'); s.sendall(b'ping'); s.recv(16); s.close()" 2>/dev/null; then
+  /home/droid/.local/bin/mipad-dive ping >/dev/null
+fi
+python3 - <<'PY'
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/run/user/1000/o3-dive.sock')
+s.sendall(b'voice\n')
+print(s.recv(128).decode())
+s.close()
+PY

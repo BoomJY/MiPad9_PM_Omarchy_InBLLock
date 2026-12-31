@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# o3-small-models — control host-side compact local models (0.8B/450M/MiniCPM5-1B).
+exec python3 /usr/local/bin/o3-small-ctl.py "$@"

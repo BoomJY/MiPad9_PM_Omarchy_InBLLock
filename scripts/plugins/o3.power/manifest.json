@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.power",
+  "name": "Battery (O3 sysfs)",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Direct sysfs battery & USB-PD status widget for Xiaomi Pad 9 Pro Max (bypasses upowerd caching and Xiaomi negative-current quirk).",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Battery (O3)",
+    "description": "Live sysfs battery percentage, charging state, wattage and temperature",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

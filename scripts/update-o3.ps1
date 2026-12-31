@@ -1,4 +1,4 @@
-# Incremental o3-only updater (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.7
+# Incremental o3-only updater (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.2
 # Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
 # Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless -IncludeHypr).
 # Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
@@ -53,6 +53,10 @@ foreach ($b in @("o3-audio-bridge", "o3-mic-bridge")) {
 # Host LLM launcher
 $llmLauncher = Join-Path $ROOT "llm_deploy\start_llama_server.sh"
 if (Test-Path $llmLauncher) { Invoke-Adb push $llmLauncher "$STAGE/start_llama_server.sh" | Out-Null }
+foreach ($lf in @("start_small_models.sh", "stop_llama_server.sh")) {
+  $lp = Join-Path $ROOT "llm_deploy\$lf"
+  if (Test-Path $lp) { Invoke-Adb push $lp "$STAGE/$lf" | Out-Null }
+}
 
 # Optional host bridge binaries (updated only when idle/not busy)
 $preHost = @(
@@ -68,20 +72,39 @@ foreach ($item in $preHost) {
   if (Test-Path $p) { Invoke-Adb push $p "$STAGE/host/$($item.name)" | Out-Null }
 }
 
-# Plugins
-foreach ($pl in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub")) {
+# Plugins (push full directory tree so assets such as DiveOverlay.qml / assets/*.png are included)
+foreach ($pl in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub", "o3.llm", "o3.power", "o3.steam", "o3.dive")) {
   $pd = Join-Path $ROOT "scripts\plugins\$pl"
   if (Test-Path $pd) {
     Invoke-Adb shell "su -c 'mkdir -p $STAGE/plugins/$pl && chown shell:shell $STAGE/plugins/$pl'" | Out-Null
-    Invoke-Adb push "$pd\manifest.json" "$STAGE/plugins/$pl/manifest.json" | Out-Null
-    Invoke-Adb push "$pd\BarWidget.qml" "$STAGE/plugins/$pl/BarWidget.qml" | Out-Null
+    foreach ($pf in (Get-ChildItem -LiteralPath $pd -Recurse -File)) {
+      $rel = $pf.FullName.Substring($pd.Length + 1).Replace('\', '/')
+      $rdir = "$STAGE/plugins/$pl/" + (Split-Path $rel -Parent).Replace('\', '/')
+      if ((Split-Path $rel -Parent)) {
+        Invoke-Adb shell "su -c 'mkdir -p $rdir && chown shell:shell $rdir'" | Out-Null
+      }
+      Invoke-Adb push $pf.FullName "$STAGE/plugins/$pl/$rel" | Out-Null
+    }
   }
 }
 
-# Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures + PanVK Steam Gaming Stack
-foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam", "venus-rt-run", "o3-gamescope-1080p")) {
+# Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures + PanVK Steam Gaming Stack + Local AI
+foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "wvkbd-mobintl", "o3-llm", "o3-small-ctl.py", "o3-small-models", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam", "venus-rt-run", "o3-gamescope-1080p")) {
   $bp = Join-Path $ROOT "prebuilt\rootfs\usr\local\bin\$b"
   if (Test-Path $bp) { Invoke-Adb push $bp "$STAGE/scripts/$b" | Out-Null }
+}
+# Dive assistant project (daemon, CLI wrappers, input tool source & prebuilt binary)
+$diveDir = Join-Path $ROOT "prebuilt\rootfs\home\droid\Projects\MiPad-omarchy-dive"
+if (Test-Path $diveDir) {
+  Invoke-Adb shell "su -c 'mkdir -p $STAGE/dive/bin $STAGE/dive/daemon $STAGE/dive/input-tool/src && chown -R shell:shell $STAGE/dive'" | Out-Null
+  foreach ($df in (Get-ChildItem -LiteralPath $diveDir -Recurse -File)) {
+    $rel = $df.FullName.Substring($diveDir.Length + 1).Replace('\', '/')
+    $rdir = "$STAGE/dive/" + (Split-Path $rel -Parent).Replace('\', '/')
+    if ((Split-Path $rel -Parent)) {
+      Invoke-Adb shell "su -c 'mkdir -p $rdir && chown shell:shell $rdir'" | Out-Null
+    }
+    Invoke-Adb push $df.FullName "$STAGE/dive/$rel" | Out-Null
+  }
 }
 $tg = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\o3-tablet\touch-gestures.py"
 if (Test-Path $tg) { Invoke-Adb push $tg "$STAGE/scripts/touch-gestures.py" | Out-Null }
@@ -134,7 +157,14 @@ fi
 if [ -f "$STAGE/start_llama_server.sh" ]; then
   cp "$STAGE/start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
   chmod 755 /data/local/tmp/o3_llm/start_llama_server.sh
+  echo "[update-o3] updated host llama.cpp launcher"
 fi
+for sf in start_small_models.sh stop_llama_server.sh; do
+  if [ -f "$STAGE/$sf" ]; then
+    cp "$STAGE/$sf" "/data/local/tmp/o3_llm/$sf"
+    chmod 755 "/data/local/tmp/o3_llm/$sf"
+  fi
+done
 
 # 2. Detect live Omarchy vs Android offline rootfs
 HPID=$(pidof Hyprland 2>/dev/null | awk '{print $1}')
@@ -182,7 +212,9 @@ inst() {
 for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
          o3-launch-shell o3-shell-restart \
-         o3-bluez-shim o3-vkbd o3-osk o3-osk-watch omarchy-osk-toggle o3-hub \
+         o3-bluez-shim o3-vkbd o3-osk o3-osk-watch wvkbd-mobintl \
+         o3-llm o3-small-ctl.py o3-small-models \
+         omarchy-osk-toggle o3-hub \
          o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
 done
@@ -198,6 +230,26 @@ if [ -f "$STAGE/scripts/panvk-g2-preview4.tar.gz" ]; then
 fi
 inst "$STAGE/scripts/o3-venus.sh" "$R/etc/profile.d/o3-venus.sh" 644 "0:0"
 
+# Dive assistant project (daemon + CLI + input tool)
+if [ -d "$STAGE/dive" ]; then
+  DIVE="$R/home/droid/Projects/MiPad-omarchy-dive"
+  mkdir -p "$DIVE/bin" "$DIVE/daemon" "$DIVE/input-tool/src"
+  for df in config.toml daemon/dive_core.py daemon/dive_daemon.py; do
+    inst "$STAGE/dive/$df" "$DIVE/$df" 644 "1000:982"
+  done
+  for df in bin/mipad-dive bin/mipad-dive-talk bin/dive-input; do
+    inst "$STAGE/dive/$df" "$DIVE/$df" 755 "1000:982"
+  done
+  for df in input-tool/Cargo.toml input-tool/Cargo.lock input-tool/src/keymap.rs input-tool/src/keys.rs input-tool/src/main.rs; do
+    inst "$STAGE/dive/$df" "$DIVE/$df" 644 "1000:982"
+  done
+  mkdir -p "$R/home/droid/.local/bin"
+  rm -f "$R/home/droid/.local/bin/mipad-dive" "$R/home/droid/.local/bin/mipad-dive-talk"
+  ln -sfn "$DIVE/bin/mipad-dive" "$R/home/droid/.local/bin/mipad-dive"
+  ln -sfn "$DIVE/bin/mipad-dive-talk" "$R/home/droid/.local/bin/mipad-dive-talk"
+  chown -h 1000:982 "$R/home/droid/.local/bin/mipad-dive" "$R/home/droid/.local/bin/mipad-dive-talk" 2>/dev/null || true
+fi
+
 for f in omarchy-brightness-keyboard omarchy-brightness-display; do
   if [ -f "$STAGE/scripts/$f" ]; then
     [ -f "$R/usr/bin/$f" ] && [ ! -f "$R/usr/bin/$f.o3-orig" ] && cp -p "$R/usr/bin/$f" "$R/usr/bin/$f.o3-orig" 2>/dev/null || true
@@ -210,12 +262,14 @@ for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed o3-audio-brid
 done
 inst "$STAGE/scripts/o3-switch-android.desktop" "$R/home/droid/.local/share/applications/o3-switch-android.desktop" 644 "1000:982"
 
-# 4. Omarchy o3.* bar plugins
-for pl in o3.android o3.camera o3.dolby o3.osk o3.hub; do
+# 4. Omarchy o3.* bar plugins (recursive: includes assets and extra QML)
+for pl in o3.android o3.camera o3.dolby o3.osk o3.hub o3.llm o3.power o3.steam o3.dive; do
   if [ -d "$STAGE/plugins/$pl" ]; then
     mkdir -p "$R/home/droid/.config/omarchy/plugins/$pl"
-    inst "$STAGE/plugins/$pl/manifest.json" "$R/home/droid/.config/omarchy/plugins/$pl/manifest.json" 644 "1000:982"
-    inst "$STAGE/plugins/$pl/BarWidget.qml" "$R/home/droid/.config/omarchy/plugins/$pl/BarWidget.qml" 644 "1000:982"
+    (cd "$STAGE/plugins/$pl" && find . -type f) | while IFS= read -r rel; do
+      rel="${rel#./}"
+      inst "$STAGE/plugins/$pl/$rel" "$R/home/droid/.config/omarchy/plugins/$pl/$rel" 644 "1000:982"
+    done
   fi
 done
 if [ -f "$R/home/droid/.config/omarchy/shell.json" ]; then
@@ -224,10 +278,13 @@ import json
 p = "/home/droid/.config/omarchy/shell.json"
 d = json.load(open(p, encoding="utf-8"))
 r = d.setdefault("bar", {}).setdefault("layout", {}).setdefault("right", [])
-drop = {"o3.osk", "o3.dolby", "o3.camera", "o3.android", "o3.hub", "omarchy.keyboard-layout", "omarchy.microphone", "omarchy.monitor"}
+drop = {"o3.hub", "o3.steam", "o3.llm", "o3.dive", "o3.power"}
 r = [x for x in r if not (isinstance(x, dict) and x.get("id") in drop)]
-idx = next((i for i, x in enumerate(r) if isinstance(x, dict) and x.get("id") == "omarchy.power"), len(r))
-r.insert(idx, {"id": "o3.hub"})
+def insert_before(lst, anchor_id, items):
+    idx = next((i for i, x in enumerate(lst) if isinstance(x, dict) and x.get("id") == anchor_id), len(lst))
+    lst[idx:idx] = items
+insert_before(r, "omarchy.audio", [{"id": "o3.steam"}, {"id": "o3.llm"}, {"id": "o3.dive"}])
+insert_before(r, "omarchy.power", [{"id": "o3.hub"}, {"id": "o3.power"}])
 d["bar"]["layout"]["right"] = r
 json.dump(d, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 ' 2>/dev/null || true
@@ -290,6 +347,7 @@ if [ "$LIVE" = "1" ]; then
   pkill -f '[o]3-mic-bridge' 2>/dev/null || true
   pkill -f '[o]3-bluez-shim' 2>/dev/null || true
   pkill -f '[o]3-osk-watch' 2>/dev/null || true
+  pkill -f '[d]ive_daemon.py' 2>/dev/null || true
   pkill -f '[t]ouch-gestures.py' 2>/dev/null || true
   pkill -x parec 2>/dev/null || true
   pkill -x pacat 2>/dev/null || true
@@ -319,6 +377,9 @@ if [ "$LIVE" = "1" ]; then
     fi
     if [ -f /usr/local/lib/o3-tablet/touch-gestures.py ]; then
       setsid setpriv --reuid=1000 --regid=982 --init-groups env -i HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/usr/local/bin:/usr/bin:/bin /usr/bin/python3 /usr/local/lib/o3-tablet/touch-gestures.py >>/tmp/o3-touch-gestures.log 2>&1 </dev/null &
+    fi
+    if [ -x /home/droid/.local/bin/mipad-dive ]; then
+      setsid setpriv --reuid=1000 --regid=982 --init-groups env -i HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin /home/droid/.local/bin/mipad-dive ping >/dev/null 2>&1 < /dev/null &
     fi
   ' >/dev/null 2>&1 </dev/null
   if [ "$DIS_SS" = "1" ]; then

@@ -226,10 +226,24 @@ desktop_backlight() {
   backlight_set "$(cat "$BASE/.backlight.session" 2>/dev/null || echo 2400)" >> "$DLOG"
 }
 
+netd_clear_networks() {
+  # Must run while zygote/system_server is still alive: netd's permission check
+  # calls into system_server and blocks indefinitely once the framework is stopped.
+  # Destroying the active wlan0 PHY network here clears netd's interface->network map,
+  # so the fresh framework started after the desktop session can attach wlan0 cleanly.
+  _nids=$(timeout 5 dumpsys netd 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 == "PHYSICAL" {print $1}')
+  [ -z "$_nids" ] && _nids="100 101 102"
+  for _nid in $_nids; do
+    timeout -k 1 2 ndc network destroy "$_nid" >/dev/null 2>&1 || true
+  done
+}
+
 android_graphics_stop() {
   echo o3native > /sys/power/wake_lock 2>/dev/null
   ORIG_BL=$(cat "$BACKLIGHT/brightness" 2>/dev/null)
   echo "${ORIG_BL:-360}" > "$BASE/.backlight.orig"
+  # Clear stale netd Wi-Fi networks before stopping the framework (see netd_clear_networks).
+  netd_clear_networks
   # The Java framework cannot survive a SurfaceFlinger restart: its cached SF binder goes stale,
   # SystemUI crash-loops and RescueParty reboots the device (seen 2026-12-27 02:59). So the
   # framework is stopped first and started fresh afterwards, which is what init's own
@@ -324,13 +338,15 @@ wifi_start() {
 }
 
 wifi_stop() {
+  # Remove the main-table fallback rule added by o3-drm-session when it hands wlan0 to NetworkManager.
+  while ip rule del pref 9000 lookup main 2>/dev/null; do :; done
   [ -f "$WPA_O3_PID" ] || [ -d /sys/class/net/wlan0 ] || return 0
   pkill -x wpa_supplicant 2>/dev/null
   [ -f "$WPA_O3_PID" ] && kill "$(cat "$WPA_O3_PID")" 2>/dev/null
   rm -f "$WPA_O3_PID"
   pkill -x dhcpcd 2>/dev/null
-  ip route del default table wlan0 2>/dev/null
-  ip route del default dev wlan0 2>/dev/null
+  while ip route del default table wlan0 2>/dev/null; do :; done
+  while ip route del default dev wlan0 2>/dev/null; do :; done
   ip addr flush dev wlan0 2>/dev/null
   ip link set wlan0 down 2>/dev/null
   setprop ctl.stop vendor.wifi_hal_legacy 2>/dev/null
@@ -433,11 +449,18 @@ fp_status() {
   fi
 }
 
+mic_pids() {
+  pgrep -f "[o]3_aidl_audio_source" 2>/dev/null || true
+}
+
 mic_start() {
   local mb="$BASE/audio/o3_aidl_audio_source"
   [ -x "$mb" ] || { echo "mic: binary missing ($mb)"; return 1; }
-  if pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1; then
-    echo "mic: already running"
+  local _mp
+  _mp=$(mic_pids | head -n 1)
+  if [ -n "$_mp" ]; then
+    echo "mic: already running (pid $_mp)"
+    echo "$_mp" > "$BASE/mic.pid"
     return 0
   fi
   mkdir -p "$BASE/logs"
@@ -445,11 +468,12 @@ mic_start() {
     nohup "$mb" --sr 48000 --frames 960 4715 > "$BASE/logs/aidl-source.log" 2>&1 &
     echo $! > "$BASE/mic.pid"
     sleep 1.2
-    pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1 && break
+    _mp=$(mic_pids | head -n 1)
+    [ -n "$_mp" ] && break
     sleep 1.0
   done
-  if pgrep -f "o3_aidl_audio_source" >/dev/null 2>&1; then
-    echo "mic: running (pid $(cat "$BASE/mic.pid"))"
+  if [ -n "$_mp" ]; then
+    echo "mic: running (pid $_mp)"
   else
     echo "mic: failed to start"
     return 1
@@ -457,18 +481,23 @@ mic_start() {
 }
 
 mic_stop() {
-  chroot "$R" /usr/bin/pkill -f "o3-mic-bridge" 2>/dev/null || true
-  pkill -f "o3_aidl_audio_source" 2>/dev/null || true
+  local _mp
+  for _mp in $(mic_pids); do
+    kill "$_mp" 2>/dev/null || true
+  done
+  sleep 0.3
+  for _mp in $(mic_pids); do
+    kill -9 "$_mp" 2>/dev/null || true
+  done
   rm -f "$BASE/mic.pid"
   echo "mic: stopped"
 }
 
 mic_status() {
-  local mp=""
-  mp=$(pgrep -f "o3_aidl_audio_source" | head -n 1)
-  if [ -n "$mp" ]; then echo "mic: running (pid $mp)"; else echo "mic: stopped"; fi
+  local _mp
+  _mp=$(mic_pids | head -n 1)
+  if [ -n "$_mp" ]; then echo "mic: running (pid $_mp)"; else echo "mic: stopped"; fi
 }
-
 cam_start() {
   local cb="$BASE/camera/o3_cam_bridge"
   [ -x "$cb" ] || { echo "cam: binary missing ($cb)"; return 1; }

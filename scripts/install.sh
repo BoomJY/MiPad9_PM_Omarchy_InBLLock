@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.0.7
+# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.2
 # Usage: ./scripts/install.sh [ADB_SERIAL] [--rootfs <local.img|.img.zst>] [--skip-rootfs]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,7 +25,10 @@ echo "=== [2/6] Pushing host control & LLM launcher scripts ==="
 "${ADB[@]}" shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs && chown shell:shell /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models && chmod 755 /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models'"
 "${ADB[@]}" push "$ROOT/scripts/o3-native" /data/local/tmp/o3-native.new
 "${ADB[@]}" push "$ROOT/llm_deploy/start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
-"${ADB[@]}" shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
+for lf in start_small_models.sh stop_llama_server.sh; do
+  [ -f "$ROOT/llm_deploy/$lf" ] && "${ADB[@]}" push "$ROOT/llm_deploy/$lf" "/data/local/tmp/o3_llm/$lf"
+done
+"${ADB[@]}" shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh /data/local/tmp/o3_llm/start_small_models.sh /data/local/tmp/o3_llm/stop_llama_server.sh 2>/dev/null || true'"
 
 echo "=== [3/6] Ensuring rootfs.img (auto-builds locally on tablet if missing) ==="
 if ! "${ADB[@]}" shell "su -c 'test -f /data/local/omarchy/rootfs.img'"; then
@@ -113,9 +116,15 @@ fi
   B=/data/local/omarchy
   if [ -d /data/local/tmp/o3_prebuilt_rootfs ]; then
     cp -a /data/local/tmp/o3_prebuilt_rootfs/. \"\$R/\"
-    chmod 755 \"\$R/home/droid/.local/bin/\"* \"\$R/usr/local/bin/\"* 2>/dev/null || true
-    chown -R 1000:982 \"\$R/home/droid/.local\" 2>/dev/null || true
+    chmod 755 \"\$R/home/droid/.local/bin/\"* \"\$R/usr/local/bin/\"* \"\$R/home/droid/Projects/MiPad-omarchy-dive/bin/\"* 2>/dev/null || true
+    chown -R 1000:982 \"\$R/home/droid/.local\" \"\$R/home/droid/Projects\" 2>/dev/null || true
     rm -rf /data/local/tmp/o3_prebuilt_rootfs
+  fi
+  mkdir -p \"\$R/home/droid/.local/bin\"
+  if [ -x \"\$R/home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive\" ]; then
+    ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive \"\$R/home/droid/.local/bin/mipad-dive\"
+    ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive-talk \"\$R/home/droid/.local/bin/mipad-dive-talk\"
+    chown -h 1000:982 \"\$R/home/droid/.local/bin/mipad-dive\" \"\$R/home/droid/.local/bin/mipad-dive-talk\" 2>/dev/null || true
   fi
   if [ -f /data/local/tmp/o3-bt-venv.tar.gz ]; then
     if [ ! -x \"\$R/opt/o3-bt-venv/bin/python\" ]; then
@@ -181,11 +190,18 @@ fi
   done
 '"
 
-for p in o3.android o3.camera o3.dolby o3.osk o3.hub; do
+for p in o3.android o3.camera o3.dolby o3.osk o3.hub o3.llm o3.power o3.steam o3.dive; do
+  pd="$ROOT/scripts/plugins/$p"
+  [ -d "$pd" ] || continue
   "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
-  "${ADB[@]}" push "$ROOT/scripts/plugins/$p/manifest.json" "/data/local/tmp/${p}_manifest.json"
-  "${ADB[@]}" push "$ROOT/scripts/plugins/$p/BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"
-  "${ADB[@]}" shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
+  while IFS= read -r -d '' pf; do
+    rel="${pf#$pd/}"
+    rdir="/data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/$(dirname "$rel")"
+    "${ADB[@]}" shell "su -c 'mkdir -p $rdir'"
+    "${ADB[@]}" push "$pf" "/data/local/tmp/${p}_$(basename "$rel")"
+    "${ADB[@]}" shell "su -c 'mv /data/local/tmp/${p}_$(basename "$rel") $rdir/$(basename "$rel")'"
+  done < <(find "$pd" -type f -print0)
+  "${ADB[@]}" shell "su -c 'chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 done
 "${ADB[@]}" shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
 for h in monitors.lua looknfeel.lua input.lua autostart.lua bindings.lua; do
@@ -210,7 +226,7 @@ echo "=== [5/6] Patching shell.json (o3.android, remove o3.proxy) ==="
   CFG=\"\$R/home/droid/.config/omarchy/shell.json\"
   if [ -f \"\$CFG\" ]; then
     cp -a \"\$CFG\" \"\${CFG}.bak-release\" 2>/dev/null || true
-    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; drop={\\\"o3.proxy\\\",\\\"o3.osk\\\",\\\"o3.dolby\\\",\\\"o3.camera\\\",\\\"o3.android\\\",\\\"o3.hub\\\",\\\"omarchy.keyboard-layout\\\",\\\"omarchy.microphone\\\",\\\"omarchy.monitor\\\"}; r=[x for x in r if x.get(\\\"id\\\") not in drop]; r.insert(next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)), {\\\"id\\\":\\\"o3.hub\\\"}); d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; d.setdefault(\\\"idle\\\", {})[\\\"screensaver\\\"]=0; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
+    chroot \"\$R\" /usr/bin/python3 -c \"import json; p=\\\"/home/droid/.config/omarchy/shell.json\\\"; d=json.load(open(p,encoding=\\\"utf-8\\\")); r=d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]; drop={\\\"o3.proxy\\\",\\\"o3.osk\\\",\\\"o3.dolby\\\",\\\"o3.camera\\\",\\\"o3.android\\\",\\\"o3.hub\\\",\\\"o3.steam\\\",\\\"o3.llm\\\",\\\"o3.dive\\\",\\\"o3.power\\\",\\\"omarchy.keyboard-layout\\\",\\\"omarchy.microphone\\\",\\\"omarchy.monitor\\\"}; r=[x for x in r if x.get(\\\"id\\\") not in drop]; idx=next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.agents\\\"), len(r)); r[idx+1:idx+1]=[{\\\"id\\\":\\\"o3.steam\\\"},{\\\"id\\\":\\\"o3.llm\\\"},{\\\"id\\\":\\\"o3.dive\\\"}]; idx2=next((i for i,x in enumerate(r) if x.get(\\\"id\\\")==\\\"omarchy.power\\\"), len(r)); r[idx2:idx2]=[{\\\"id\\\":\\\"o3.hub\\\"},{\\\"id\\\":\\\"o3.power\\\"}]; d[\\\"bar\\\"][\\\"layout\\\"][\\\"right\\\"]=r; d.setdefault(\\\"idle\\\", {})[\\\"screensaver\\\"]=0; json.dump(d, open(p,\\\"w\\\",encoding=\\\"utf-8\\\"), indent=2, ensure_ascii=False)\"
     chown system:982 \"\$CFG\"
     chmod 600 \"\$CFG\"
   fi

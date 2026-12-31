@@ -281,7 +281,7 @@ if [ -d "$PREBUILT_DIR/rootfs" ]; then
     dst="/${rel#./}"
     mkdir -p "$(dirname "$dst")"
     case "$dst" in
-      *.xml|*.c|*.lua|*.conf|*.json|*.desktop) install -m 644 "$src" "$dst" ;;
+      *.xml|*.c|*.lua|*.conf|*.json|*.desktop|*.toml|*.rs|*.lock) install -m 644 "$src" "$dst" ;;
       *) install -m 755 "$src" "$dst" 2>/dev/null || cp -f "$src" "$dst" ;;
     esac
   done
@@ -326,7 +326,7 @@ if [ -d "$SCRIPTS_DIR" ]; then
     install -m 755 "$SCRIPTS_DIR/$f" "/usr/bin/$f"
     sed -i 's/\r$//' "/usr/bin/$f"
   done
-  for p in o3.android o3.camera o3.dolby; do
+  for p in o3.android o3.camera o3.dolby o3.osk o3.hub o3.llm o3.power o3.steam o3.dive; do
     if [ -d "$SCRIPTS_DIR/plugins/$p" ]; then
       mkdir -p "/home/droid/.config/omarchy/plugins/$p"
       cp -a "$SCRIPTS_DIR/plugins/$p/." "/home/droid/.config/omarchy/plugins/$p/"
@@ -360,6 +360,12 @@ if [ -d "$SCRIPTS_DIR" ]; then
       sed -i 's/\r$//' "/home/droid/.agents/skills/$sk/SKILL.md"
     fi
   done
+fi
+
+mkdir -p /home/droid/.local/bin
+if [ -x /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive ]; then
+  ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive /home/droid/.local/bin/mipad-dive
+  ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive-talk /home/droid/.local/bin/mipad-dive-talk
 fi
 
 cat > /home/droid/.config/environment.d/60-o3-llm.conf <<'EOF'
@@ -396,13 +402,18 @@ d = json.loads(p.read_text())
 bar = d.setdefault('bar', {})
 layout = bar.setdefault('layout', {})
 right = layout.setdefault('right', [])
-right = [x for x in right if x.get('id') not in ('o3.proxy',)]
+drop_ids = ('o3.proxy', 'o3.steam', 'o3.llm', 'o3.dive', 'o3.hub', 'o3.power')
+right = [x for x in right if x.get('id') not in drop_ids]
+def _insert_after(anchor, items):
+    idx = next((i + 1 for i, x in enumerate(right) if x.get('id') == anchor), len(right))
+    right[idx:idx] = items
+def _insert_before(anchor, items):
+    idx = next((i for i, x in enumerate(right) if x.get('id') == anchor), len(right))
+    right[idx:idx] = items
 if not any(x.get('id') == 'o3.dolby' for x in right):
-    idx = next((i + 1 for i, x in enumerate(right) if x.get('id') == 'omarchy.audio'), len(right))
-    right.insert(idx, {'id': 'o3.dolby'})
+    _insert_after('omarchy.audio', [{'id': 'o3.dolby'}])
 if not any(x.get('id') == 'o3.android' for x in right):
-    idx = next((i for i, x in enumerate(right) if x.get('id') == 'omarchy.power'), len(right))
-    right.insert(idx, {'id': 'o3.android'})
+    _insert_before('omarchy.power', [{'id': 'o3.android'}])
 if not any(x.get('id') == 'o3.camera' for x in right):
     idx = next((i for i, x in enumerate(right) if x.get('id') == 'omarchy.camera'), None)
     if idx is not None:
@@ -410,6 +421,8 @@ if not any(x.get('id') == 'o3.camera' for x in right):
     else:
         idx = next((i for i, x in enumerate(right) if x.get('id') == 'omarchy.microphone'), len(right))
         right.insert(idx, {'id': 'o3.camera'})
+_insert_before('omarchy.audio', [{'id': 'o3.steam'}, {'id': 'o3.llm'}, {'id': 'o3.dive'}])
+_insert_before('omarchy.power', [{'id': 'o3.hub'}, {'id': 'o3.power'}])
 layout['right'] = right
 bar['background'] = 'glassy'
 bar['position'] = 'top'

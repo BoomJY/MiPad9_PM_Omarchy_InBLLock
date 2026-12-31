@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# MiPad-omarchy-dive CLI helper: ensures daemon is alive and sends a command.
+ROOT="/home/droid/Projects/MiPad-omarchy-dive"
+SOCK="${XDG_RUNTIME_DIR:-/run/user/1000}/o3-dive.sock"
+if [ ! -d "/run/user/1000" ] || [ ! -w "/run/user/1000" ]; then
+  H=$(pgrep -x Hyprland 2>/dev/null | head -n 1)
+  [ -n "$H" ] && [ -S "/proc/$H/root/run/user/1000/o3-dive.sock" ] && SOCK="/proc/$H/root/run/user/1000/o3-dive.sock"
+fi
+CMD="${1:-ping}"
+shift || true
+
+if ! python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect('$SOCK'); s.sendall(b'ping'); s.recv(64); s.close()" 2>/dev/null; then
+  if [ -w "/run/user/1000" ] 2>/dev/null; then
+    rm -f /run/user/1000/o3-dive.sock
+    setsid -f python3 "$ROOT/daemon/dive_daemon.py" </dev/null >/run/user/1000/o3-dive-stdout.log 2>&1
+  else
+    H=$(pgrep -x Hyprland 2>/dev/null | head -n 1)
+    if [ -n "$H" ]; then
+      nsenter -t "$H" -m -- /usr/bin/setpriv --reuid=1000 --regid=1000 --init-groups \
+        /usr/bin/env HOME=/home/droid XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin \
+        /bin/bash -c "rm -f /run/user/1000/o3-dive.sock; setsid -f python3 $ROOT/daemon/dive_daemon.py </dev/null >/run/user/1000/o3-dive-stdout.log 2>&1"
+    else
+      rm -f "$SOCK"
+      setsid -f python3 "$ROOT/daemon/dive_daemon.py" </dev/null >/dev/null 2>&1
+    fi
+  fi
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(0.3); s.connect('$SOCK'); s.close()" 2>/dev/null && break
+    sleep 0.2
+  done
+fi
+
+python3 - "$SOCK" "$CMD" "$@" <<'PY'
+import socket, sys
+sock, cmd = sys.argv[1], sys.argv[2]
+rest = " ".join(sys.argv[3:])
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(35.0)
+s.connect(sock)
+s.sendall((cmd + (" " + rest if rest else "")).encode("utf-8"))
+out = []
+while True:
+    try:
+        b = s.recv(65536)
+    except socket.timeout:
+        break
+    if not b:
+        break
+    out.append(b)
+    if b.endswith(b"\n"):
+        break
+sys.stdout.write(b"".join(out).decode("utf-8", "ignore"))
+s.close()
+PY

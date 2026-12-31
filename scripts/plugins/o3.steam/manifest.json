@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "o3.steam",
+  "name": "Steam Games (PanVK)",
+  "version": "1.0.0",
+  "author": "O3",
+  "description": "Zero-CLI Steam & PanVK Native Wayland game launcher for Xiaomi Pad 9 Pro Max.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Steam Games",
+    "description": "1-click PanVK Steam game launcher & settings",
+    "category": "Gaming",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

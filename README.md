@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.8-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.0.8**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.0.8.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+1. 前往 [**Releases · v1.1.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.2.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
 2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell
@@ -123,14 +123,16 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`、`start-hyprland` 看门狗拉起（无警告）、触摸/键盘/默认关闭高耗电动画屏保（5 分钟自动锁屏） / `wechat-bin` |
 | 扬声器 & 麦克风（含杜比全景声） | ✅ | `o3_aidl_audio_sink.c` (`:4714`) 原生接入小米/杜比 **Dolby Atmos (`DAX3_3.14.0.8_r1` / `libswdapaidl.so`)** 与 `speaker_landscape` 8 扬声器原厂调音（空闲自动 `dolby.STOP` + `HAL STANDBY`，支持 `--no-dolby` 回退）；`o3_aidl_audio_source.c` (`:4715`) + PipeWire；`o3-audio-bridge` / `o3-mic-bridge` 按需事件驱动唤醒 |
 | 蓝牙 / 指纹 / 摄像头 / 传感器 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`, `O3RQ` 低分辨率快照) / `o3_sensor_bridge` (AIDL V3 `ISensors` 光感) |
-| 顶栏状态插件 | ✅ | `o3.android`（顶栏显示 **HyperOS**，二次确认切回 HyperOS）、`o3.camera`（摄像头状态）；`FlClash` 固定于 `omarchy.tray` 托盘 |
+| 顶栏状态插件 | ✅ | `o3.android`（顶栏显示 **HyperOS**，二次确认切回 HyperOS）、`o3.camera`、`o3.power`（直接读 sysfs 电池/充电功率/温度）、`o3.steam`（PanVK Steam 快捷启动）、`o3.llm`（本地小模型控制面板）、`o3.dive`（XRING Dive 助手）、`o3.hub`（控制中心）；`FlClash` 固定于 `omarchy.tray` 托盘 |
 | 电源管理 | ✅ | `o3-powerd` v2（33 节点精细调优 CPU `xres` + GPU 频限/轮询 + Wi-Fi 省电）+ `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 及熄屏专属 `standby` 档；`o3-lid-watch` 监听 `xiaomi-hall` 官方原装悬浮键盘合盖 `SW_LID` 自动熄屏锁屏/开盖亮屏 |
 | 自动亮度 / 眼神提亮 / 防锁屏 | ✅ | `o3_sensor_bridge`（SIP3635 ALS）+ `o3-auto-brightness`（环境光平滑曲线 + 注视 +18% + 无人 12s 降至 5% 节能 + 锁屏节能）+ `o3-gaze-detect`（Haar 低功耗限帧人脸/眼部检测）+ `o3-idle-guard`（任务运行期间抑制自动锁屏） |
 | 官方原装悬浮键盘背光 | ✅ | `o3-kbd-backlight` 通过 `/dev/nanodev0` 控制官方原装悬浮键盘（Nanosic MCU）背光 0–100%，接管 `omarchy-brightness-keyboard`（Fn 背光键 / `Ctrl`+亮度键 / 锁屏关灯与唤醒恢复 + OSD） |
-| Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸） |
-| 本地 AI（`llama.cpp`） | ✅ | `1.2.0-dev` (`5090ef2`)，原生支持 `qwen35`、`qwen35moe`、`gemma4`；启动脚本不再自启，进入系统后按需 `o3-native ai-start` 开启 |
+| Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸）；切回 Android 前预清理 `netd` 残留 Wi-Fi 物理网络与 `o3-drm-session` 的 `ip rule 9000`，避免出现「Wi-Fi 已连接但无默认网络」 |
+| 本地 AI（`llama.cpp` + 小模型编排） | ✅ | `1.2.0-dev` (`5090ef2`)；**主脑（云端）+ 本地约 1B 组合小模型**：`Qwen3.5-0.8B` 路由 `:8083` + `LFM2.5-VL-450M` 看屏视觉 `:8082` + `MiniCPM5-1B` 中文快答 `:8084` + `LFM3-1.7B` 轻量主端口 `:8080`；由 `o3-llm` / `o3-small-models` 与顶栏 `o3.llm` 面板按需启停 |
 | 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`），`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000` |
-| Steam / PC 游戏支持（PanVK） | 🧪 | 内置隔离版 **PanVK Mali-G2 Preview 4**（Vulkan `1.4.363`）+ DXVK 兼容层（`VK_LAYER_O3_panvk_dxvk_compat`）+ `libo3_sysvipc.so` + `o3-game-boost` + `o3-steam-setup` 一键安装原生 ARM64 Steam / FEX / Proton |
+| XRING Dive 桌面助手 | ✅ | `o3.dive` 顶栏入口 + 桌面悬浮条：主脑模型（OpenCode/DeepSeek 等）负责规划，本地 0.8B 路由 + 450M 看屏 + 1B 中文快答负责低延迟感知；支持语音/文字、设置页面、连续对话、TTS 播报与音量、`SUPER+D` 唤醒 |
+| 平板触控键盘（wvkbd + fcitx5） | ✅ | 定制 `wvkbd-mobintl` 中文布局（含 `Super` 键、可停靠/悬浮），`o3-osk` 与 `o3-osk-watch` 触控自动弹窗 + `SUPER+K` 切换，兼容 fcitx5 中文拼音 |
+| Steam / PC 游戏支持（PanVK） | 🧪 | 内置隔离版 **PanVK Mali-G2 Preview 4**（Vulkan `1.4.363`）+ DXVK 兼容层（`VK_LAYER_O3_panvk_dxvk_compat`）+ `libo3_sysvipc.so` + `o3-game-boost` + `o3-steam-setup` 一键安装原生 ARM64 Steam / FEX / Proton；`o3.steam` 顶栏插件一键启动 |
 
 ---
 
@@ -148,6 +150,19 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 > - `Mali Vulkan` 务必设 `GGML_VK_DISABLE_COOPMAT=1`（开启会让 `Qwen3.5-9B` 的 `pp256` 慢 **6.1×**）。
 > - 同模型**切勿 `CPU + Vulkan` 混跑**（`Qwen3.5-9B` `-ngl 8 / 16` 解码跌至 `1.08 / 1.73 t/s`）。
 > - `Qwen3.5` 默认开启思考模式，OpenAI API 加 `"chat_template_kwargs": {"enable_thinking": false}` 可直出正文。
+
+### A-2. 本地紧凑小模型组合（`~1B` 多模态编排，CPU SME2 6 核）
+
+| 角色 / 模型 | 量化 / 体积 | 端口 | 用途 | 启动方式 |
+| --- | --- | ---: | --- | --- |
+| **`Qwen3.5-0.8B`** | `Q4_0` (`~484 MiB`) | `8083` | 高速中文意图路由 / 分类 / 短摘要 | `o3-llm start-small` 或 `o3-small-models start` |
+| **`MiniCPM5-1B`** | `Q4_K_M` (`~657 MiB`) | `8084` | 本地中文快答 / 翻译 / 闲聊 | 同上 |
+| **`LFM2.5-VL-450M`** | `Q4_0` + `mmproj` (`219+103 MiB`) | `8082` | 看屏速览 / 视觉定位 / 屏幕摘要 | 同上 |
+| `LFM3-1.7B` | `QAD-Q4_0` (`1001 MiB`) | `8080` | 轻量备用本地对话 | `o3-llm start lfm3-1.7b cpu` |
+
+> - 默认三个小模型同时驻留仅约 **1.4 GiB** 内存；实测 `Qwen3.5-0.8B` 在 6 个中/大核（`taskset 3f0 -t 6`）解码约 **`~80–86 t/s`**、首 token `< 50 ms`。
+> - 顶栏 `Local AI (o3.llm)` 面板可直接查看/一键启停三个小模型与主端口；`o3.dive` 会自动调用本地小模型做路由、看屏和快答，再交给主脑模型完成复杂任务。
+> - 下载模型：`python llm_deploy/deploy_models.py --models qwen35-0.8b minicpm5-1b lfm25-vl-450m lfm3-1.7b --with-mmproj --push`。
 
 ### B. 独立零 `llama.cpp` NPU 推理引擎（`npu_engine/o3_npu_llm_fast.c`）
 直调设备自带 `/vendor/lib64/libxnumd.so` + `libxnnl.so`（不随仓库分发），运行 **`Qwen2.5-Coder-1.5B-Instruct`**（W8A8 INT8，`1.782 GB`，加载 `0.51 s`）：
@@ -217,6 +232,9 @@ o3-steam-setup
 - **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。**电源键/锁屏状态统一**：`o3-screen-toggle` 与 `omarchy-brightness-display` 共用 `/tmp/o3_screen_state` 等状态，按下电源键只熄屏锁屏一次，不会先黑屏又被锁屏界面重新点亮；锁屏页仅在真正触控/按键时亮屏（误触悬停不亮），30 秒无操作后才进入熄屏节能。**官方原装悬浮键盘合盖自动熄屏**：`o3-lid-watch` 监听内核 `xiaomi-hall` 的 `SW_LID` 事件（`o3-drm-session` 自动把 `lid_hall` 切到直接 GPIO IRQ 模式），合上即写 `/tmp/o3_lid_closed` 并调 `o3-screen-toggle off`（锁屏 + 背光 0 + `standby` 节能档，锁屏态下同样可靠熄屏且防误唤醒），打开若此前由合盖熄屏则自动恢复亮度（纯背光控制，不调 DPMS）。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。
 - **⚡ 120W 快充温控解锁**：`o3-fast-charge` 解除 MCA 软件档位限流（`wired_thermal_remove=1`、`cooling_device7` 解除 5A/7 档、`wired_chg_curr` 恢复 22A 上限），恢复 Pad 9 Pro Max 原生 120W 快充能力（`o3-drm-session` 自动拉起守护，支持 `o3-fast-charge status|apply|restore`；硬件 JEITA 电池温度保护与临界温控仍由固件强制生效）。
 - **🖥️ Quickshell Zink / `/run` 丢日志修复**：所有启动路径（`o3-launch-shell`、`/usr/bin/omarchy-launch-shell` 委托补丁、`o3-shell-restart`）自动补齐 `VTEST_SOCKET_NAME=/run/venus/vtest.sock` 等 Venus/Zink 环境变量，避免出现 `ZINK: vkEnumeratePhysicalDevices failed / failed to choose pdev / egl: failed to create dri2 screen`；`/run` tmpfs 由 256M 扩到 512M，`o3-drm-session` 启动清理旧 `quickshell/by-id` 日志并在 `/run/user/1000/hypr/*/hyprland.log` 超 8MB 时自动截断（防止 aquamarine DRM spam 写满 `/run` 导致 Quickshell `No space left on device`）。
+- **🧹 切回 Android 无默认网络修复**：切回 Android 前由 `o3-native` 新增的 `netd_clear_networks()`（在 `zygote` 仍存活时执行 `ndc network destroy`）清理旧 `wlan0` 物理网络映射，并在 `o3-drm-session` / `wifi_stop` 清理 `ip rule pref 9000 lookup main`；避免切回后出现「Wi-Fi 已连上但无默认网络」（与代理无关）。
+- **🎙️ XRING Dive 使用**：顶栏 `Dive` 单击打开设置（模型/provider、连续对话、播报音量等），右键打开文字/语音输入，`SUPER+D` 直接语音；本地小模型由 `o3-llm start-small` 或顶栏 `Local AI` 面板启动。
+- **⌨️ 触控虚拟键盘（wvkbd）**：`o3-osk` + `o3-osk-watch` 自动在点击输入框时弹出停靠式中文键盘，支持悬浮/停靠切换与 `fcitx5` 拼音，`SUPER+K` 手动开关。
 - **🛡️ 二次确认切换**：顶栏 `Android` 按钮需在 4 秒内连点两次（第一次变为 `再点确认`）才会退出桌面，防止误触切回。
 
 ---
@@ -234,11 +252,11 @@ o3-steam-setup
 - [x] 低延迟 Hyprland 配置（关闭动画/压暗混合，`scroll_factor=1.0`）与 `o3-shell` 重复手势进程清理
 - [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` 调优与独立零 `llama.cpp` NPU 引擎验证
 
-### 🚧 下一版本计划（v1.1 — 持续优化中）
+### 🚧 下一版本计划（v1.2 — 持续优化中）
 1. **🎨 打造一套漂亮的专属主题**：定制更适配平板大屏与触控的视觉主题、字体比例、状态栏与 Dock 交互。
-2. **⚡ 优化兼容性及性能**：切入速度并行化（`~25–35s → ~8–12s`）、触控与触控板**跟手性**优化、**自动亮度**适配、显示稳帧与视频体验打磨。
-3. **🧠 挖掘本地模型更值得的配置**：探索更高性价比量化、小激活 MoE、投机解码、`gemmMN.elf` W4A8 打包以及 **NPU Prefill + CPU SME2 Decode** 混合推理（并补测 `Gemma 4 E4B + LiteRT v2.4.0`）。
-4. **🛠️ 开发一些有趣的应用**：结合平板触控、摄像头、麦克风、传感器与本地 AI 打造好玩的原创小应用。
+2. **⚡ 优化兼容性及性能**：切入速度并行化（`~25–35s → ~8–12s`）、触控与触控板**跟手性**优化、显示稳帧与视频体验打磨。
+3. **🧠 继续打磨本地小模型组合**：更细粒度的路由/视觉 grounding、小模型热加载与显存/内存复用、`gemmMN.elf` W4A8 与 **NPU Prefill + CPU SME2 Decode** 混合推理。
+4. **🛠️ 扩展 XRING Dive 与平板原生体验**：更强的跨应用执行与多模态闭环、更多围绕触控/摄像头/麦克风/传感器的原创小应用。
 
 ---
 

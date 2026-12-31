@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""o3-osk — Controller for Xiaomi Pad 9 Pro Max Omarchy Floating/Docked On-Screen Keyboard.
+"""o3-osk - Controller for MiPad Omarchy On-Screen Keyboard (wvkbd-mobintl).
 
-Manages persistent user settings (~/.config/o3-osk/settings.json) and live runtime state
-($XDG_RUNTIME_DIR/o3-osk-state.json) consumed by the Quickshell `o3.osk` plugin and
-the `o3-osk-watch` touch auto-popup daemon.
+Manages persistent settings (~/.config/o3-osk/settings.json), launches/reuses a single
+wvkbd-mobintl instance, shows/hides it with SIGUSR2/SIGUSR1, and writes state consumed
+by o3.hub / o3.osk / o3-osk-watch.
 """
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -16,18 +18,20 @@ HOME = Path.home()
 XDG_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 SETTINGS_FILE = HOME / ".config/o3-osk/settings.json"
 STATE_FILE = XDG_RUNTIME / "o3-osk-state.json"
+PID_FILE = XDG_RUNTIME / "o3-wvkbd.pid"
+WVKBD = "/usr/local/bin/wvkbd-mobintl"
 
 DEFAULT_SETTINGS = {
-    "mode": "floating",      # "floating" (draggable compact) or "docked" (bottom full-width)
-    "auto_popup": True,      # Auto-show when tapping text inputs with finger, auto-hide on physical key
-    "fab_enabled": True,     # Show bottom-right translucent quick-summon keyboard pill
-    "float_x": 200,
-    "float_y": 380,
+    "mode": "docked",      # "floating" or "docked"
+    "auto_popup": True,
+    "fab_enabled": False,
+    "float_x": 8,
+    "float_y": 394,
 }
 
 DEFAULT_STATE = {
     "visible": False,
-    "source": "manual",      # "manual" or "auto"
+    "source": "manual",
     "seq": 0,
     "dismissed_at": 0.0,
     "updated_at": 0.0,
@@ -50,8 +54,9 @@ def load_settings() -> Dict:
                 s.update(d)
         except Exception:
             pass
+    # User's preferred default is bottom-docked full width; force docked unless explicitly floating
     if s.get("mode") not in ("floating", "docked"):
-        s["mode"] = "floating"
+        s["mode"] = "docked"
     return s
 
 
@@ -81,20 +86,128 @@ def combined() -> Dict:
         "source": str(st.get("source", "manual")),
         "seq": int(st.get("seq", 0)),
         "dismissed_at": float(st.get("dismissed_at", 0.0)),
-        "mode": s["mode"],
+        "mode": s.get("mode", "docked"),
         "auto_popup": bool(s.get("auto_popup", True)),
-        "fab_enabled": bool(s.get("fab_enabled", True)),
-        "float_x": int(s.get("float_x", 200)),
-        "float_y": int(s.get("float_y", 380)),
+        "fab_enabled": bool(s.get("fab_enabled", False)),
+        "float_x": int(s.get("float_x", 8)),
+        "float_y": int(s.get("float_y", 394)),
     }
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        print(json.dumps(combined(), ensure_ascii=False))
+def read_pid():
+    try:
+        p = int(PID_FILE.read_text(encoding="utf-8").strip())
+        os.kill(p, 0)
+        return p
+    except Exception:
         return 0
 
-    cmd = sys.argv[1]
+
+def wvkbd_cmd(mode: str, hidden: bool = True):
+    cmd = [
+        WVKBD,
+        "--non-exclusive",
+        "--hidden",
+        "--no-popup",
+        "--bg", "1c1d22ee",
+        "--fg", "2a2c33e6",
+        "--fg-sp", "343744e6",
+        "--press", "3a8bffdd",
+        "--press-sp", "4f8ef7dd",
+        "--text", "f4f6fb",
+        "--text-sp", "d6e3ff",
+        "--text-press", "ffffff",
+        "--text-press-sp", "ffffff",
+        "--corner-radius", "14",
+        "-H", "276",
+        "-L", "276",
+        "--fn", "Noto Sans CJK SC 18",
+    ]
+    if mode == "floating":
+        cmd += ["--dock", "right", "--width", "700", "-L", "276", "-H", "276"]
+    else:
+        cmd += ["--dock", "full", "-L", "276", "-H", "276"]
+    return cmd
+
+
+def pid_matches_mode(pid: int, mode: str) -> bool:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore")
+        if mode == "floating":
+            return "--dock" in raw and "--width" in raw
+        return "--dock\x00full" in raw or "--dock full" in raw
+    except Exception:
+        return False
+
+
+def ensure_wvkbd() -> int:
+    pid = read_pid()
+    s = load_settings()
+    mode = s.get("mode", "docked")
+    if pid:
+        if pid_matches_mode(pid, mode):
+            return pid
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+    # Run inside the Wayland session (this python may run under o3.hub/o3-osk-watch)
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", str(XDG_RUNTIME))
+    env.setdefault("WAYLAND_DISPLAY", "wayland-1")
+    try:
+        p = subprocess.Popen(
+            wvkbd_cmd(mode, hidden=True),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, start_new_session=True, env=env,
+        )
+        PID_FILE.write_text(str(p.pid), encoding="utf-8")
+        time.sleep(0.35)
+        return p.pid
+    except Exception:
+        return 0
+
+
+def restart_wvkbd():
+    pid = read_pid()
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+        time.sleep(0.15)
+    try:
+        PID_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return ensure_wvkbd()
+
+
+def send_sig(sig):
+    pid = ensure_wvkbd()
+    if not pid:
+        return False
+    try:
+        os.kill(pid, sig)
+        return True
+    except OSError:
+        PID_FILE.unlink(missing_ok=True)
+        pid = ensure_wvkbd()
+        if pid:
+            try:
+                os.kill(pid, sig)
+                return True
+            except OSError:
+                pass
+    return False
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status-json"
     s = load_settings()
     st = load_state()
 
@@ -104,71 +217,89 @@ def main() -> int:
 
     if cmd == "toggle":
         vis = not bool(st.get("visible", False))
+        if vis:
+            ok = send_sig(signal.SIGUSR2)
+        else:
+            ok = send_sig(signal.SIGUSR1)
         st["visible"] = vis
         st["source"] = "manual"
         if not vis:
             st["dismissed_at"] = time.time()
         save_state(st)
     elif cmd == "show":
+        send_sig(signal.SIGUSR2)
         st["visible"] = True
         st["source"] = "manual"
         save_state(st)
     elif cmd == "show-auto":
         if not s.get("auto_popup", True):
             return 0
-        # Respect manual dismissal for 2.0s so auto-popup doesn't fight the user
-        if (time.time() - float(st.get("dismissed_at", 0.0))) < 2.0:
+        if (time.time() - float(st.get("dismissed_at", 0.0))) < 1.5:
             return 0
         if not st.get("visible", False):
+            send_sig(signal.SIGUSR2)
             st["visible"] = True
             st["source"] = "auto"
             save_state(st)
     elif cmd == "hide":
-        if st.get("visible", False):
-            st["visible"] = False
-            st["source"] = "manual"
-            st["dismissed_at"] = time.time()
-            save_state(st)
+        send_sig(signal.SIGUSR1)
+        st["visible"] = False
+        st["source"] = "manual"
+        st["dismissed_at"] = time.time()
+        save_state(st)
     elif cmd == "hide-auto":
         if st.get("visible", False) and st.get("source") == "auto":
+            send_sig(signal.SIGUSR1)
             st["visible"] = False
             st["source"] = "auto"
             save_state(st)
     elif cmd == "hide-phys":
-        # Physical keyboard typed: always hide OSK immediately without blocking future touch
         if st.get("visible", False):
+            send_sig(signal.SIGUSR1)
             st["visible"] = False
             st["source"] = "auto"
             save_state(st)
     elif cmd == "toggle-mode":
-        s["mode"] = "docked" if s["mode"] == "floating" else "floating"
+        s["mode"] = "docked" if s.get("mode") == "floating" else "floating"
         atomic_write(SETTINGS_FILE, s)
-        save_state(st)
+        restart_wvkbd()
+        if st.get("visible", False):
+            send_sig(signal.SIGUSR2)
     elif cmd == "mode" and len(sys.argv) >= 3 and sys.argv[2] in ("floating", "docked"):
-        s["mode"] = sys.argv[2]
-        atomic_write(SETTINGS_FILE, s)
-        save_state(st)
+        if s.get("mode") != sys.argv[2]:
+            s["mode"] = sys.argv[2]
+            atomic_write(SETTINGS_FILE, s)
+            restart_wvkbd()
+            if st.get("visible", False):
+                send_sig(signal.SIGUSR2)
     elif cmd == "toggle-auto":
         s["auto_popup"] = not bool(s.get("auto_popup", True))
         atomic_write(SETTINGS_FILE, s)
-        save_state(st)
     elif cmd == "toggle-fab":
         s["fab_enabled"] = not bool(s.get("fab_enabled", True))
         atomic_write(SETTINGS_FILE, s)
-        save_state(st)
     elif cmd == "set-pos" and len(sys.argv) >= 4:
         try:
             s["float_x"] = max(0, int(float(sys.argv[2])))
             s["float_y"] = max(0, int(float(sys.argv[3])))
             atomic_write(SETTINGS_FILE, s)
-            save_state(st)
         except ValueError:
             return 1
+    elif cmd == "restart":
+        restart_wvkbd()
+    elif cmd == "stop":
+        pid = read_pid()
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+        PID_FILE.unlink(missing_ok=True)
+        st["visible"] = False
+        st["source"] = "manual"
+        save_state(st)
     else:
-        print(
-            "Usage: o3-osk status-json | toggle | show | show-auto | hide | hide-auto | hide-phys | toggle-mode | mode <floating|docked> | toggle-auto | toggle-fab | set-pos <x> <y>",
-            file=sys.stderr,
-        )
+        print("Usage: o3-osk status-json|toggle|show|show-auto|hide|hide-auto|hide-phys|toggle-mode|mode <floating|docked>|toggle-auto|toggle-fab|set-pos <x> <y>|restart|stop", file=sys.stderr)
         return 1
 
     print(json.dumps(combined(), ensure_ascii=False))

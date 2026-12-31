@@ -21,6 +21,8 @@ prebuilt/rootfs/usr/local/bin/fprintd-list binary
 prebuilt/rootfs/usr/local/bin/o3-fp-verify binary
 prebuilt/rootfs/usr/local/bin/o3-pw-camera binary
 prebuilt/rootfs/usr/local/bin/o3-vkbd binary
+prebuilt/rootfs/usr/local/bin/wvkbd-mobintl binary
+prebuilt/rootfs/home/droid/Projects/MiPad-omarchy-dive/bin/dive-input binary
 prebuilt/rootfs/usr/local/lib/o3-nopressure.so binary
 *.tar.gz binary
 *.so binary

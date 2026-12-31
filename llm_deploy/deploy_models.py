@@ -83,6 +83,47 @@ MODELS = {
         "est_gb": "~3.66 GB",
         "note": "Experimental LiteRT v2.4.0 Arm Vulkan ML (Mali-G2-Ultra NX)",
     },
+    # Compact multimodal ~1B local stack (recommended, runs on host CPU / Mali Vulkan)
+    "qwen35-0.8b": {
+        "repo": "unsloth/Qwen3.5-0.8B-GGUF",
+        "subdir": "",
+        "device_dir": "games",
+        "target_name": "Qwen3.5-0.8B-Q4_0.gguf",
+        "pattern": ["Q4_0", ".gguf"],
+        "exclude": ["mmproj"],
+        "est_gb": "~0.5 GB",
+        "note": "Fast Chinese router / intent classification (127.0.0.1:8083)",
+    },
+    "minicpm5-1b": {
+        "repo": "openbmb/MiniCPM5-1B-GGUF",
+        "subdir": "",
+        "device_dir": "games",
+        "target_name": "MiniCPM5-1B-Q4_K_M.gguf",
+        "pattern": ["MiniCPM5-1B-Q4_K_M.gguf"],
+        "exclude": [],
+        "est_gb": "~0.7 GB",
+        "note": "Fast Chinese chat / quick answers (127.0.0.1:8084)",
+    },
+    "lfm25-vl-450m": {
+        "repo": "LiquidAI/LFM2.5-VL-450M-GGUF",
+        "subdir": "lfm25-vl-450m",
+        "device_dir": "games",
+        "pattern": ["LFM2.5-VL-450M-Q4_0.gguf"],
+        "exclude": [],
+        "mmproj_pattern": ["mmproj-LFM2.5-VL-450m-Q8_0.gguf"],
+        "est_gb": "~0.3 GB",
+        "note": "Local vision / screen gloss (127.0.0.1:8082, +mmproj)",
+    },
+    "lfm3-1.7b": {
+        "repo": "LiquidAI/LFM3-1.7B-GGUF",
+        "subdir": "",
+        "device_dir": "games",
+        "target_name": "LFM3-1.7B-QAD-Q4_0.gguf",
+        "pattern": ["LFM3-1.7B-QAD-Q4_0.gguf"],
+        "exclude": [],
+        "est_gb": "~1.0 GB",
+        "note": "Lightweight local fallback chat (127.0.0.1:8080)",
+    },
 }
 
 def make_opener(use_proxy):
@@ -113,8 +154,10 @@ def download_file(repo, fname, dst, use_proxy):
 
 def adb_push(local_path, remote_path):
     rdir = os.path.dirname(remote_path)
-    subprocess.run(["adb", "-s", ADB_SERIAL, "shell", f"su -c 'mkdir -p {rdir}; chown shell:shell {rdir}; chmod 775 {rdir}'"], check=True)
+    owner = "1000:982" if remote_path.startswith("/data/local/omarchy/games/") else "shell:shell"
+    subprocess.run(["adb", "-s", ADB_SERIAL, "shell", f"su -c 'mkdir -p {rdir}; chown {owner} {rdir}; chmod 775 {rdir}'"], check=True)
     subprocess.run(["adb", "-s", ADB_SERIAL, "push", local_path, remote_path], check=True)
+    subprocess.run(["adb", "-s", ADB_SERIAL, "shell", f"su -c 'chown {owner} {remote_path}; chmod 644 {remote_path}'"], check=False)
 
 def bench_on_device(key):
     meta = MODELS[key]
@@ -166,18 +209,23 @@ def main():
             sys.exit(2)
         local_f = os.path.join(LOCAL_DIR, m["subdir"], os.path.basename(target))
         download_file(m["repo"], target, local_f, use_proxy)
+        dev_base = "/data/local/omarchy/games/models" if m.get("device_dir") == "games" else f"{DEVICE_LLM_DIR}/models"
+        subdir = m["subdir"]
+        target_name = m.get("target_name") or os.path.basename(target)
+        remote_rel = f"{subdir}/{target_name}" if subdir else target_name
         if args.push:
-            adb_push(local_f, f"{DEVICE_LLM_DIR}/models/{m['subdir']}/{os.path.basename(target)}")
+            adb_push(local_f, f"{dev_base}/{remote_rel}")
         if args.with_mmproj and "mmproj_pattern" in m:
             mm = match_file(files, m["mmproj_pattern"], [])
             if mm:
                 local_mm = os.path.join(LOCAL_DIR, m["subdir"], os.path.basename(mm))
                 download_file(m["repo"], mm, local_mm, use_proxy)
                 if args.push:
-                    adb_push(local_mm, f"{DEVICE_LLM_DIR}/models/{m['subdir']}/{os.path.basename(mm)}")
+                    mm_rel = f"{subdir}/{os.path.basename(mm)}" if subdir else os.path.basename(mm)
+                    adb_push(local_mm, f"{dev_base}/{mm_rel}")
             else:
                 print("  (No matching mmproj file found in repo)")
-        if args.bench_on_device and key != "gemma4-e4b-litert":
+        if args.bench_on_device and key != "gemma4-e4b-litert" and m.get("device_dir") != "games":
             bench_on_device(key)
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.0.8-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -64,7 +64,7 @@ flowchart LR
 
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.0.8.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.0.8**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
+1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.1.2.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.1.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
 2. Connect your temp-rooted tablet (Wi-Fi connected, `≥ 14 GB` free on `/data`) and run the installer. If `/data/local/omarchy/rootfs.img` is not yet present on the tablet, it automatically runs `build-rootfs` to build a clean, sanitized image directly on the tablet from official ArchLinuxARM + Omarchy mirrors (~15–35 min, zero prebuilt image download):
    ```powershell
    # Windows PowerShell
@@ -112,14 +112,17 @@ flowchart LR
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`, launched cleanly via `start-hyprland --watchdog-fd`, touch/keyboard, GPU-heavy idle screensaver disabled by default (`lock: 300s`), `wechat-bin` |
 | Audio, Mic & Dolby Atmos | ✅ | `o3_aidl_audio_sink.c` (`:4714`) natively routes through Xiaomi/Dolby **Atmos (`DAX3_3.14.0.8_r1` / `libswdapaidl.so`)** with factory 8-speaker `speaker_landscape` tuning (auto `dolby.STOP` + `HAL STANDBY` when idle; `--no-dolby` fallback); `o3_aidl_audio_source.c` (`:4715`) + PipeWire; event-driven on-demand `o3-audio-bridge` / `o3-mic-bridge` |
 | BT / Fingerprint / Camera | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`) |
-| One-Click Dual-OS Switcher | ✅ | Top-bar `HyperOS` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape) |
+| One-Click Dual-OS Switcher | ✅ | Top-bar `HyperOS` button with 4s double-tap confirmation (`再点确认` → `o3-exit`) ↔ `OmarchySwitch.apk` (`setsid` + cgroup escape); pre-restores stale `netd` Wi-Fi networks and clears `o3-drm-session` `ip rule 9000` so Android never lands in "Wi-Fi connected but no default network" |
 | Power Management | ✅ | `o3-powerd` v2 (33 tuned CPU `xres` + GPU max/polling + Wi-Fi PS sysfs knobs) + `powerprofilesctl` shim (`power-saver` / `balanced` / `performance` + screen-off `standby` profile) + `o3-lid-watch` official Xiaomi floating keyboard cover (`SW_LID`) auto screen-off/lock |
 | Auto-brightness / Gaze / Idle Guard | ✅ | `o3_sensor_bridge` (SIP3635 ALS) + `o3-auto-brightness` (smooth ambient curve, +18% gaze boost, 5% absent eco dim after 12s, lock-screen eco dim) + `o3-gaze-detect` (low-power paced Haar face/eye detection) + `o3-idle-guard` (suppresses auto-lock while work is running) |
 | Official Xiaomi Floating Keyboard Backlight | ✅ | `o3-kbd-backlight` drives the official Xiaomi floating keyboard (Nanosic MCU) backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD) |
+| Top-bar Plugins | ✅ | `o3.android`, `o3.camera`, `o3.power` (direct sysfs battery/wattage/temp), `o3.steam`, `o3.llm` (local AI / small models), `o3.dive` (XRING Dive assistant), `o3.hub`; `FlClash` pinned in `omarchy.tray` |
 | Proxy (FlClash) | ✅ | FlClash `0.9.7` ARM64 + `FlClashCore` (`:7890`), pinned in `omarchy.tray`; legacy `mihomo` & `o3.proxy` removed |
-| Local AI (`llama.cpp`) | ✅ | `1.2.0-dev` (`5090ef2`), native `qwen35`, `qwen35moe`, and `gemma4` support; **no startup autostart** — launch on demand inside the session with `o3-native ai-start` / `start_llama_server.sh`, stop with `o3-native ai-stop` |
+| Local AI (`llama.cpp` + compact orchestration) | ✅ | `1.2.0-dev` (`5090ef2`); **cloud main brain + local ~1B small-model stack**: `Qwen3.5-0.8B` router `:8083` + `LFM2.5-VL-450M` vision `:8082` + `MiniCPM5-1B` fast Chinese chat `:8084` + `LFM3-1.7B` `:8080`; on-demand control via `o3-llm` / `o3-small-models` and top-bar `o3.llm` |
 | Standalone 4-CU NPU Engine | ✅ | `o3_npu_llm_fast.c` (zero `llama.cpp`), `L0 Q / Down(split=7)` selftest `max_abs_err=0.000000` |
-| Steam / PC Gaming (PanVK) | 🧪 | Isolated **PanVK Mali-G2 Preview 4** (Vulkan `1.4.363`) + DXVK compat layer (`VK_LAYER_O3_panvk_dxvk_compat`) + `libo3_sysvipc.so` + `o3-game-boost` + one-click `o3-steam-setup` for native ARM64 Steam / FEX / Proton |
+| XRING Dive Desktop Assistant | ✅ | Top-bar `o3.dive` + floating overlay: cloud main model plans, local 0.8B router + 450M vision + 1B fast Chinese reply handle low-latency perception; text/voice input, settings page, continuous dialog, TTS volume, `SUPER+D` voice |
+| Tablet Virtual Keyboard (wvkbd + fcitx5) | ✅ | Custom `wvkbd-mobintl` layout (incl. `Super` key, docked/floating), `o3-osk` + `o3-osk-watch` touch auto-popup + `SUPER+K`, fcitx5 Chinese Pinyin compatible |
+| Steam / PC Gaming (PanVK) | 🧪 | Isolated **PanVK Mali-G2 Preview 4** (Vulkan `1.4.363`) + DXVK compat layer (`VK_LAYER_O3_panvk_dxvk_compat`) + `libo3_sysvipc.so` + `o3-game-boost` + one-click `o3-steam-setup` for native ARM64 Steam / FEX / Proton; `o3.steam` top-bar widget |
 
 ---
 
@@ -137,6 +140,19 @@ flowchart LR
 > - Set **`GGML_VK_DISABLE_COOPMAT=1`** on Mali Vulkan (enabling COOPMAT makes `Qwen3.5-9B` `pp256` **6.1× slower**).
 > - Avoid CPU+Vulkan layer-splitting on UMA (`-ngl 8/16` dropped `Qwen3.5-9B` decode to `1.08 / 1.73 t/s`).
 > - Pass `"chat_template_kwargs": {"enable_thinking": false}` to skip default `reasoning_content` on `Qwen3.5`.
+
+### A-2. Compact Local Small-Model Stack (`~1B` multimodal orchestration, CPU SME2 6 cores)
+
+| Role / Model | Quant / Size | Port | Use case | Launch |
+| --- | --- | ---: | --- | --- |
+| **`Qwen3.5-0.8B`** | `Q4_0` (`~484 MiB`) | `8083` | Fast Chinese intent router / classifier / short summary | `o3-llm start-small` or `o3-small-models start` |
+| **`MiniCPM5-1B`** | `Q4_K_M` (`~657 MiB`) | `8084` | Local fast Chinese chat / translation | same as above |
+| **`LFM2.5-VL-450M`** | `Q4_0` + `mmproj` (`219+103 MiB`) | `8082` | Screen glance / vision grounding / screen summary | same as above |
+| `LFM3-1.7B` | `QAD-Q4_0` (`1001 MiB`) | `8080` | Lightweight fallback local chat | `o3-llm start lfm3-1.7b cpu` |
+
+> - All three small helpers together use only ~**1.4 GiB** RAM; `Qwen3.5-0.8B` decodes at ~**80–86 t/s** on the 6 mid/prime cores (`taskset 3f0 -t 6`) with sub-50 ms first token.
+> - The top-bar `Local AI (o3.llm)` panel starts/stops the three helpers and main port; `o3.dive` routes, reads the screen, and answers fast with local helpers before handing complex tasks to the main brain.
+> - Download models: `python llm_deploy/deploy_models.py --models qwen35-0.8b minicpm5-1b lfm25-vl-450m lfm3-1.7b --with-mmproj --push`.
 
 ### B. Standalone Zero-`llama.cpp` 4-CU NPU Engine (`npu_engine/o3_npu_llm_fast.c`)
 Directly calls device `/vendor/lib64/libxnumd.so` + `libxnnl.so` (not bundled) on **`Qwen2.5-Coder-1.5B-Instruct`** (W8A8 INT8, `1.782 GB`, `0.51 s` load):
@@ -206,6 +222,9 @@ Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `
 
 - **🖥️ Quickshell Zink / /run log fix**: every launch path (o3-launch-shell, the patched /usr/bin/omarchy-launch-shell delegate, o3-shell-restart) now guarantees the Venus/Zink environment (including VTEST_SOCKET_NAME=/run/venus/vtest.sock), eliminating ZINK: vkEnumeratePhysicalDevices failed / failed to choose pdev / egl: failed to create dri2 screen; /run tmpfs is expanded from 256M to 512M, stale quickshell/by-id logs are purged per session/restart, and /run/user/1000/hypr/*/hyprland.log is truncated above 8MB to prevent aquamarine DRM spam from filling /run (which caused Quickshell No space left on device).
 - **⌨️ Official Xiaomi floating keyboard backlight**: `o3-kbd-backlight` drives the official Xiaomi floating keyboard MCU backlight (0–100%) over `/dev/nanodev0` and replaces `omarchy-brightness-keyboard` (Fn backlight keys, `Ctrl`+display brightness keys, lock-blank off / wake restore with OSD). CLI: `o3-kbd-backlight up|down|cycle|off|restore|status|set <0-100>`.
+- **🧹 Android no-default-network Wi-Fi fix**: before restoring Android, `o3-native` clears stale `netd` physical networks while `zygote` is still alive (`netd_clear_networks`), and both `o3-drm-session` cleanup and `wifi_stop` remove `ip rule pref 9000 lookup main`; avoids "Wi-Fi connected but no default network" after switching back (not proxy-related).
+- **🎙️ XRING Dive usage**: click top-bar `Dive` to open settings (provider/model, continuous dialog, TTS volume), right-click for text/voice input, `SUPER+D` for voice; start local helpers via top-bar `Local AI` or `o3-llm start-small`.
+- **⌨️ Virtual touch keyboard (wvkbd)**: `o3-osk` + `o3-osk-watch` auto-pop a docked/floating Chinese keyboard on text focus, backed by `fcitx5`; toggle manually with `SUPER+K`.
 
 ---
 
@@ -218,11 +237,11 @@ Installs official ARM64 `steam`, `fex-emu`, and `fex-emu-rootfs-arch`, creates `
 - [x] `wifi_start()` fix preventing duplicate `wpa_supplicant` conflict
 - [x] `Qwen3.5-4B` / `9B` / `Qwen4-35B-A3B` tuning & standalone 4-CU NPU engine
 
-### 🚧 Next Version Plan (v1.1)
+### 🚧 Next Version Plan (v1.2)
 1. **🎨 Custom polished theme**: A cohesive, tablet-friendly visual theme, scaling, bar, and Dock design.
-2. **⚡ Compatibility & performance**: Parallelized startup (`~25–35s → ~8–12s`), **touch/touchpad responsiveness**, **auto-brightness**, display pacing, and video smoothness.
-3. **🧠 Better local LLM setups**: Higher-value quantizations, small-active MoEs, speculative decoding, `gemmMN.elf` W4A8 packing, hybrid **NPU Prefill + CPU SME2 Decode**, and `Gemma 4 E4B + LiteRT v2.4.0`.
-4. **🛠️ Fun & useful apps**: Original apps built around tablet touch, camera, mic, sensors, and local AI.
+2. **⚡ Compatibility & performance**: Parallelized startup (`~25–35s → ~8–12s`), touch/touchpad responsiveness, display pacing, and video smoothness.
+3. **🧠 Better local small-model orchestration**: Finer routing/vision grounding, hot-swap/reuse memory, `gemmMN.elf` W4A8 packing, hybrid **NPU Prefill + CPU SME2 Decode**.
+4. **🛠️ Expand XRING Dive & tablet-native apps**: More cross-app execution/multimodal loops and original touch/camera/mic/sensor apps.
 
 ---
 

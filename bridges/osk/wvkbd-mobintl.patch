@@ -1,0 +1,247 @@
+diff --git a/config.mobintl.h b/config.mobintl.h
+index fd6591a..57eccb8 100644
+--- a/config.mobintl.h
++++ b/config.mobintl.h
+@@ -3,7 +3,7 @@
+ 
+ #define DEFAULT_FONT "Sans 14"
+ #define DEFAULT_ROUNDING 5
+-#define SHIFT_SPACE_IS_TAB
++
+ static const int transparency = 255;
+ 
+ struct clr_scheme schemes[] = {
+diff --git a/layout.mobintl.h b/layout.mobintl.h
+index d42c19f..d53021e 100644
+--- a/layout.mobintl.h
++++ b/layout.mobintl.h
+@@ -1102,68 +1102,84 @@ static struct key keys_index[] = {
+ };
+ 
+ static struct key keys_landscape[] = {
++  /* Row 1: Esc + 数字行 + 退格 */
+   {"Esc", "Esc", 1.0, Code, KEY_ESC, .scheme = 1},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"q", "Q", 1.0, Code, KEY_Q, &layouts[Emoji]},
+-  {"w", "W", 1.0, Code, KEY_W, &layouts[ComposeW]},
+-  {"e", "E", 1.0, Code, KEY_E, &layouts[ComposeE]},
+-  {"r", "R", 1.0, Code, KEY_R, &layouts[ComposeR]},
+-  {"t", "T", 1.0, Code, KEY_T, &layouts[ComposeT]},
+-  {"y", "Y", 1.0, Code, KEY_Y, &layouts[ComposeY]},
+-  {"u", "U", 1.0, Code, KEY_U, &layouts[ComposeU]},
+-  {"i", "I", 1.0, Code, KEY_I, &layouts[ComposeI]},
+-  {"o", "O", 1.0, Code, KEY_O, &layouts[ComposeO]},
+-  {"p", "P", 1.0, Code, KEY_P, &layouts[ComposeP]},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"Tab", "Ins", 1.0, Code, KEY_TAB, .shift_code = KEY_INSERT, .scheme = 1},
++  {"1", "!", 1.0, Code, KEY_1},
++  {"2", "@", 1.0, Code, KEY_2},
++  {"3", "#", 1.0, Code, KEY_3},
++  {"4", "$", 1.0, Code, KEY_4},
++  {"5", "%", 1.0, Code, KEY_5},
++  {"6", "^", 1.0, Code, KEY_6},
++  {"7", "&", 1.0, Code, KEY_7},
++  {"8", "*", 1.0, Code, KEY_8},
++  {"9", "(", 1.0, Code, KEY_9},
++  {"0", ")", 1.0, Code, KEY_0},
++  {"⌫", "⌫", 1.5, Code, KEY_BACKSPACE, .scheme = 1},
+   {"", "", 0.0, EndRow},
+ 
+-  {"↑", "↑", 0.75, Code, KEY_UP, .scheme = 1},
+-  {"↓", "↓", 0.75, Code, KEY_DOWN, .scheme = 1},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"a", "A", 1.0, Code, KEY_A, &layouts[ComposeA]},
+-  {"s", "S", 1.0, Code, KEY_S, &layouts[ComposeS]},
+-  {"d", "D", 1.0, Code, KEY_D, &layouts[ComposeD]},
+-  {"f", "F", 1.0, Code, KEY_F, &layouts[ComposeF]},
+-  {"g", "G", 1.0, Code, KEY_G, &layouts[ComposeG]},
+-  {"h", "H", 1.0, Code, KEY_H, &layouts[ComposeH]},
+-  {"j", "J", 1.0, Code, KEY_J, &layouts[ComposeJ]},
+-  {"k", "K", 1.0, Code, KEY_K, &layouts[ComposeK]},
+-  {"l", "L", 1.0, Code, KEY_L, &layouts[ComposeL]},
+-  {"'", "\"", 1.0, Code, KEY_APOSTROPHE, &layouts[ComposeBracket]},
+-  {"/", ">", 1.0, Code, KEY_SLASH},
++  /* Row 2: Tab + QWERTY + - = */
++  {"Tab", "Ins", 1.3, Code, KEY_TAB, .shift_code = KEY_INSERT, .scheme = 1},
++  {"q", "Q", 1.0, Code, KEY_Q},
++  {"w", "W", 1.0, Code, KEY_W},
++  {"e", "E", 1.0, Code, KEY_E},
++  {"r", "R", 1.0, Code, KEY_R},
++  {"t", "T", 1.0, Code, KEY_T},
++  {"y", "Y", 1.0, Code, KEY_Y},
++  {"u", "U", 1.0, Code, KEY_U},
++  {"i", "I", 1.0, Code, KEY_I},
++  {"o", "O", 1.0, Code, KEY_O},
++  {"p", "P", 1.0, Code, KEY_P},
++  {"-", "_", 0.9, Code, KEY_MINUS},
++  {"=", "+", 0.9, Code, KEY_EQUAL},
+   {"", "", 0.0, EndRow},
+ 
+-  {"←", "←", 0.75, Code, KEY_LEFT, .scheme = 1},
+-  {"→", "→", 0.75, Code, KEY_RIGHT, .scheme = 1},
++  /* Row 3: Shift + ASDF + 引号 + 回车 */
+   {"⇧", "⇫", 1.5, Mod, Shift, .scheme = 1},
+-  {"z", "Z", 1.0, Code, KEY_Z, &layouts[ComposeZ]},
+-  {"x", "X", 1.0, Code, KEY_X, &layouts[ComposeX]},
+-  {"c", "C", 1.0, Code, KEY_C, &layouts[ComposeC]},
+-  {"v", "V", 1.0, Code, KEY_V, &layouts[ComposeV]},
+-  {"b", "B", 1.0, Code, KEY_B, &layouts[ComposeB]},
+-  {"n", "N", 1.0, Code, KEY_N, &layouts[ComposeN]},
+-  {"m", "M", 1.0, Code, KEY_M, &layouts[ComposeM]},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"-", "_", 1.0, Code, KEY_MINUS, &layouts[ComposeBracket]},
+-  {"⌫", "⌫", 1.5, Code, KEY_BACKSPACE, .scheme = 1},
+-  {"", "", 0.0, EndRow},
+-
+-  {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
+-  {"Ctr", "Ctr", 1.0, Mod, Ctrl, .scheme = 1},
+-  {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+-  {"", "Tab", 5.0, Code, KEY_SPACE},
+-  {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  {"a", "A", 1.0, Code, KEY_A},
++  {"s", "S", 1.0, Code, KEY_S},
++  {"d", "D", 1.0, Code, KEY_D},
++  {"f", "F", 1.0, Code, KEY_F},
++  {"g", "G", 1.0, Code, KEY_G},
++  {"h", "H", 1.0, Code, KEY_H},
++  {"j", "J", 1.0, Code, KEY_J},
++  {"k", "K", 1.0, Code, KEY_K},
++  {"l", "L", 1.0, Code, KEY_L},
++  {"'", "\"", 0.9, Code, KEY_APOSTROPHE},
++  {"Enter", "Enter", 1.7, Code, KEY_ENTER, .scheme = 1},
++  {"", "", 0.0, EndRow},
++
++  /* Row 4: 123 符号层 + ZXCV + 标点 */
++  {"123", "123", 1.4, Layout, 0, &layouts[LandscapeSpecial], .scheme = 1},
++  {"z", "Z", 1.0, Code, KEY_Z},
++  {"x", "X", 1.0, Code, KEY_X},
++  {"c", "C", 1.0, Code, KEY_C},
++  {"v", "V", 1.0, Code, KEY_V},
++  {"b", "B", 1.0, Code, KEY_B},
++  {"n", "N", 1.0, Code, KEY_N},
++  {"m", "M", 1.0, Code, KEY_M},
++  {",", "<", 0.9, Code, KEY_COMMA},
++  {".", ">", 0.9, Code, KEY_DOT},
++  {"/", "?", 0.9, Code, KEY_SLASH},
++  {"", "", 0.0, EndRow},
++
++  /* Row 5: 中/英 + Ctrl + Alt + 空格 + 方向键 */
++  {"中/英", "中/英", 1.5, Code, KEY_HANGEUL, .scheme = 1},
++  {"Ctr", "Ctr", 1.1, Mod, Ctrl, .scheme = 1},
++  {"Sup", "Sup", 1.1, Mod, Super, .scheme = 1},
++  {"Alt", "Alt", 1.1, Mod, Alt, .scheme = 1},
++  {"空格", "空格", 4.8, Code, KEY_SPACE},
++  {"←", "←", 0.9, Code, KEY_LEFT, .scheme = 1},
++  {"↓", "↓", 0.9, Code, KEY_DOWN, .scheme = 1},
++  {"↑", "↑", 0.9, Code, KEY_UP, .scheme = 1},
++  {"→", "→", 0.9, Code, KEY_RIGHT, .scheme = 1},
+ 
+   /* end of layout */
+   {"", "", 0.0, Last},
+ };
+ 
+ static struct key keys_landscape_special[] = {
++  /* Row 1: Esc + 数字行 + 退格 */
+   {"Esc", "Esc", 1.0, Code, KEY_ESC, .scheme = 1},
+-  {"", "", 0.5, Pad, .scheme = 1},
+   {"1", "!", 1.0, Code, KEY_1},
+   {"2", "@", 1.0, Code, KEY_2},
+   {"3", "#", 1.0, Code, KEY_3},
+@@ -1172,49 +1188,63 @@ static struct key keys_landscape_special[] = {
+   {"6", "^", 1.0, Code, KEY_6},
+   {"7", "&", 1.0, Code, KEY_7},
+   {"8", "*", 1.0, Code, KEY_8},
+-  {"9", "(", 1.0, Code, KEY_9, &layouts[ComposeBracket]},
+-  {"0", ")", 1.0, Code, KEY_0, &layouts[ComposeBracket]},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"Tab", "Ins", 1.0, Code, KEY_TAB, .shift_code = KEY_INSERT, .scheme = 1},
++  {"9", "(", 1.0, Code, KEY_9},
++  {"0", ")", 1.0, Code, KEY_0},
++  {"⌫", "⌫", 1.5, Code, KEY_BACKSPACE, .scheme = 1},
+   {"", "", 0.0, EndRow},
+ 
+-  {"⇈", "⇈", 1.0, Code, KEY_PAGEUP, .scheme = 1},
+-  {"⇊", "⇊", 1.0, Code, KEY_PAGEDOWN, .scheme = 1},
+-  {"CpL", "CpL", 1.0, Mod, CapsLock, .scheme = 1},
+-  {"🙂", "🙂", 1.0, Layout, 0, &layouts[Emoji]},
++  /* Row 2: Tab + 符号 !@#$%^&*() + -= */
++  {"Tab", "Ins", 1.3, Code, KEY_TAB, .shift_code = KEY_INSERT, .scheme = 1},
++  {"!", "!", 1.0, Code, KEY_1, 0, Shift},
++  {"@", "@", 1.0, Code, KEY_2, 0, Shift},
++  {"#", "#", 1.0, Code, KEY_3, 0, Shift},
++  {"$", "$", 1.0, Code, KEY_4, 0, Shift},
++  {"%", "%", 1.0, Code, KEY_5, 0, Shift},
++  {"^", "^", 1.0, Code, KEY_6, 0, Shift},
++  {"&", "&", 1.0, Code, KEY_7, 0, Shift},
++  {"*", "*", 1.0, Code, KEY_8, 0, Shift},
++  {"(", "(", 1.0, Code, KEY_9, 0, Shift},
++  {")", ")", 1.0, Code, KEY_0, 0, Shift},
++  {"_", "_", 0.9, Code, KEY_MINUS, 0, Shift},
++  {"+", "+", 0.9, Code, KEY_EQUAL, 0, Shift},
++  {"", "", 0.0, EndRow},
++
++  /* Row 3: 符号 + 更多标点 + Del */
++  {"⇧", "⇫", 1.5, Mod, Shift, .scheme = 1},
+   {"`", "~", 1.0, Code, KEY_GRAVE},
+-  {"'", "\"", 1.0, Code, KEY_APOSTROPHE},
+-  {"-", "_", 1.0, Code, KEY_MINUS},
+-  {"=", "+", 1.0, Code, KEY_EQUAL},
+   {"[", "{", 1.0, Code, KEY_LEFTBRACE},
+   {"]", "}", 1.0, Code, KEY_RIGHTBRACE},
+   {"\\", "|", 1.0, Code, KEY_BACKSLASH},
+-  {"/", ">", 1.0, Code, KEY_SLASH},
+-  {"Del", "Del", 1.0, Code, KEY_DELETE, .scheme = 1},
+-  {"", "", 0.0, EndRow},
+-
+-  {"⇤", "⇤", 1.0, Code, KEY_HOME, .scheme = 1},
+-  {"⇥", "⇥", 1.0, Code, KEY_END, .scheme = 1},
+-  {"⇧", "⇫", 2.0, Mod, Shift, .scheme = 1},
+   {";", ":", 1.0, Code, KEY_SEMICOLON},
++  {"\"", "'", 1.0, Code, KEY_APOSTROPHE},
+   {"<", "«", 1.0, Code, KEY_COMMA, 0, AltGr},
+   {">", "»", 1.0, Code, KEY_DOT, 0, AltGr},
+-  {"¡", "¿", 1.0, Code, KEY_MENU},
+-  {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+-  {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+-  {"/", ">", 1.0, Code, KEY_SLASH},
+-  {"", "", 0.5, Pad, .scheme = 1},
+-  {"⌫", "⌫", 1.5, Code, KEY_BACKSPACE, .scheme = 1},
++  {"?", "?", 1.0, Code, KEY_SLASH, 0, Shift},
++  {"Del", "Del", 1.4, Code, KEY_DELETE, .scheme = 1},
+   {"", "", 0.0, EndRow},
+ 
+-  {"Abc", "Abc", 1.0, BackLayer, .scheme = 1},
+-  {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Ctr", "Ctr", 1.0, Mod, Ctrl, .scheme = 1},
+-  {"Sup", "Sup", 1.0, Mod, Super, .scheme = 1},
+-  {"", "Tab", 5.0, Code, KEY_SPACE},
+-  {"Alt", "Alt", 1.0, Mod, Alt, .scheme = 1},
+-  {"AGr", "AGr", 1.0, Mod, AltGr, .scheme = 1},
+-  {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
++  /* Row 4: ABC + 常用符号 + 回车 */
++  {"ABC", "ABC", 1.6, BackLayer, .scheme = 1},
++  {"-", "_", 1.0, Code, KEY_MINUS},
++  {"=", "+", 1.0, Code, KEY_EQUAL},
++  {"/", "?", 1.0, Code, KEY_SLASH},
++  {",", "<", 1.0, Code, KEY_COMMA},
++  {".", ">", 1.0, Code, KEY_DOT},
++  {"'", "\"", 1.0, Code, KEY_APOSTROPHE},
++  {";", ":", 1.0, Code, KEY_SEMICOLON},
++  {"Enter", "Enter", 1.8, Code, KEY_ENTER, .scheme = 1},
++  {"", "", 0.0, EndRow},
++
++  /* Row 5: 中/英 + Ctrl + Alt + 空格 + 方向键 */
++  {"中/英", "中/英", 1.5, Code, KEY_HANGEUL, .scheme = 1},
++  {"Ctr", "Ctr", 1.1, Mod, Ctrl, .scheme = 1},
++  {"Sup", "Sup", 1.1, Mod, Super, .scheme = 1},
++  {"Alt", "Alt", 1.1, Mod, Alt, .scheme = 1},
++  {"空格", "空格", 4.8, Code, KEY_SPACE},
++  {"←", "←", 0.9, Code, KEY_LEFT, .scheme = 1},
++  {"↓", "↓", 0.9, Code, KEY_DOWN, .scheme = 1},
++  {"↑", "↑", 0.9, Code, KEY_UP, .scheme = 1},
++  {"→", "→", 0.9, Code, KEY_RIGHT, .scheme = 1},
+ 
+   /* end of layout */
+   {"", "", 0.0, Last},

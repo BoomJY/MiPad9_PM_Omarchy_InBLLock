@@ -1149,7 +1149,7 @@ BarWidget {
   // =========================================================================
   PanelWindow {
     id: fabWindow
-    visible: root.fabEnabled && !root.oskVisible
+    visible: false
     color: "transparent"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -1211,7 +1211,7 @@ BarWidget {
   // =========================================================================
   PanelWindow {
     id: oskWindow
-    visible: root.oskVisible
+    visible: false
     color: "transparent"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None

@@ -1,0 +1,52 @@
+# MiPad-omarchy-dive configuration
+provider = "opencode"
+api_base = ""
+api_key = ""
+model = "opencode-go/deepseek-v4.1-flash"
+thinking = false
+max_tokens = 512
+max_steps = 15
+temperature = 0.1
+stream_max_tokens = 220
+action_gap_ms = 80
+settle_ms = 160
+confirm_risky = true
+lower_sound = true
+
+# --- Local compact small-model orchestration (host llama.cpp) ---
+small_router_enabled = true
+small_router_url = "http://127.0.0.1:8083/v1"
+small_router_model = "qwen35-0.8b"
+small_vision_enabled = true
+small_vision_url = "http://127.0.0.1:8082/v1"
+small_vision_model = "lfm25-vl-450m"
+small_cpm_enabled = true
+small_cpm_url = "http://127.0.0.1:8084/v1"
+small_cpm_model = "minicpm5-1b"
+small_main_use_flash_fast = true
+small_vision_fast_answer = true
+small_cpm_fast_answer = true
+
+voice_enabled = true
+lfm3_url = "http://127.0.0.1:8080"
+lfm3_model = "lfm3-1.7b-qad-q4_0"
+sensevoice_prefer = true
+whisper_prefer = false
+audio_model = "mimo-v2.6-flash"
+
+voice_reply = false
+tts_voice_zh = "zh-CN-XiaoxiaoNeural"
+tts_voice_en = "en-US-AvaNeural"
+tts_volume = 0.37
+continuous_dialog = true
+
+# Decision model (ollaya) for fast risk check / decision acceleration
+decision_enabled = false
+decision_base = "http://127.0.0.1:11435"
+decision_model = "laya:latest"
+
+screenshot_scale = 0.65
+screenshot_quality = 78
+
+language = "zh"
+instructions = "请始终使用简洁自然的简体中文回复。看到桌面后直接调用工具完成任务。"

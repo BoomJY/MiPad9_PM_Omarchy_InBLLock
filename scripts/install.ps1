@@ -1,4 +1,4 @@
-# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.0.7
+# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.2
 # Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>] [-Rootfs <local.img|.img.zst>] [-SkipRootfs]
 param(
   [string]$Serial = $env:ADB_SERIAL,
@@ -26,7 +26,11 @@ Write-Host "=== [2/6] Pushing host control & LLM launcher scripts ===" -Foregrou
 Invoke-Adb shell "su -c 'mkdir -p /data/local/tmp/o3_llm/models /data/local/omarchy/logs && chown shell:shell /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models && chmod 755 /data/local/tmp/o3_llm /data/local/tmp/o3_llm/models'"
 Invoke-Adb push "$ROOT\scripts\o3-native" /data/local/tmp/o3-native.new
 Invoke-Adb push "$ROOT\llm_deploy\start_llama_server.sh" /data/local/tmp/o3_llm/start_llama_server.sh
-Invoke-Adb shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh'"
+foreach ($lf in @("start_small_models.sh", "stop_llama_server.sh")) {
+  $lp = Join-Path $ROOT "llm_deploy\$lf"
+  if (Test-Path $lp) { Invoke-Adb push $lp "/data/local/tmp/o3_llm/$lf" }
+}
+Invoke-Adb shell "su -c 'cp /data/local/omarchy/o3-native /data/local/omarchy/o3-native.bak-release 2>/dev/null || true; mv /data/local/tmp/o3-native.new /data/local/omarchy/o3-native; chmod 755 /data/local/omarchy/o3-native /data/local/tmp/o3_llm/start_llama_server.sh /data/local/tmp/o3_llm/start_small_models.sh /data/local/tmp/o3_llm/stop_llama_server.sh 2>/dev/null || true'"
 
 Write-Host "=== [3/6] Ensuring rootfs.img (auto-builds locally on tablet if missing) ===" -ForegroundColor Cyan
 $hasRootfs = $false
@@ -136,9 +140,15 @@ R=/data/local/omarchy/rootfs
 B=/data/local/omarchy
 if [ -d /data/local/tmp/o3_prebuilt_rootfs ]; then
   cp -a /data/local/tmp/o3_prebuilt_rootfs/. "$R/"
-  chmod 755 "$R/home/droid/.local/bin/"* "$R/usr/local/bin/"* 2>/dev/null || true
-  chown -R 1000:982 "$R/home/droid/.local" 2>/dev/null || true
+  chmod 755 "$R/home/droid/.local/bin/"* "$R/usr/local/bin/"* "$R/home/droid/Projects/MiPad-omarchy-dive/bin/"* 2>/dev/null || true
+  chown -R 1000:982 "$R/home/droid/.local" "$R/home/droid/Projects" 2>/dev/null || true
   rm -rf /data/local/tmp/o3_prebuilt_rootfs
+fi
+mkdir -p "$R/home/droid/.local/bin"
+if [ -x "$R/home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive" ]; then
+  ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive "$R/home/droid/.local/bin/mipad-dive"
+  ln -sfn /home/droid/Projects/MiPad-omarchy-dive/bin/mipad-dive-talk "$R/home/droid/.local/bin/mipad-dive-talk"
+  chown -h 1000:982 "$R/home/droid/.local/bin/mipad-dive" "$R/home/droid/.local/bin/mipad-dive-talk" 2>/dev/null || true
 fi
 if [ -f /data/local/tmp/o3-bt-venv.tar.gz ]; then
   if [ ! -x "$R/opt/o3-bt-venv/bin/python" ]; then
@@ -195,7 +205,7 @@ chroot "$R" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
 CFG="$R/home/droid/.config/omarchy/shell.json"
 if [ -f "$CFG" ]; then
   cp -a "$CFG" "${CFG}.bak-release" 2>/dev/null || true
-  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; drop={"o3.proxy","o3.osk","o3.dolby","o3.camera","o3.android","o3.hub","omarchy.keyboard-layout","omarchy.microphone","omarchy.monitor"}; r=[x for x in r if x.get("id") not in drop]; r.insert(next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)), {"id":"o3.hub"}); d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
+  chroot "$R" /usr/bin/python3 -c 'import json; p="/home/droid/.config/omarchy/shell.json"; d=json.load(open(p,encoding="utf-8")); r=d["bar"]["layout"]["right"]; drop={"o3.proxy","o3.osk","o3.dolby","o3.camera","o3.android","o3.hub","o3.steam","o3.llm","o3.dive","o3.power","omarchy.keyboard-layout","omarchy.microphone","omarchy.monitor"}; r=[x for x in r if x.get("id") not in drop]; idx=next((i for i,x in enumerate(r) if x.get("id")=="omarchy.agents"), len(r)); add=[{"id":"o3.steam"},{"id":"o3.llm"},{"id":"o3.dive"}]; r[idx+1:idx+1]=add; idx2=next((i for i,x in enumerate(r) if x.get("id")=="omarchy.power"), len(r)); r[idx2:idx2]=[{"id":"o3.hub"},{"id":"o3.power"}]; d["bar"]["layout"]["right"]=r; d.setdefault("idle", {})["screensaver"]=0; json.dump(d, open(p,"w",encoding="utf-8"), indent=2, ensure_ascii=False)'
   chown system:982 "$CFG"
   chmod 600 "$CFG"
 fi
@@ -218,11 +228,18 @@ done
 $tmpSh = "$env:TEMP\_o3_setup.sh"
 [IO.File]::WriteAllText($tmpSh, $remoteSetup, [Text.Encoding]::ASCII)
 
-foreach ($p in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub")) {
+foreach ($p in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub", "o3.llm", "o3.power", "o3.steam", "o3.dive")) {
+  $pd = Join-Path $ROOT "scripts\plugins\$p"
+  if (-not (Test-Path $pd)) { continue }
   Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
-  Invoke-Adb push "$ROOT\scripts\plugins\$p\manifest.json" "/data/local/tmp/${p}_manifest.json"
-  Invoke-Adb push "$ROOT\scripts\plugins\$p\BarWidget.qml" "/data/local/tmp/${p}_BarWidget.qml"
-  Invoke-Adb shell "su -c 'mv /data/local/tmp/${p}_manifest.json /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/manifest.json; mv /data/local/tmp/${p}_BarWidget.qml /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/BarWidget.qml; chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
+  foreach ($pf in (Get-ChildItem -LiteralPath $pd -Recurse -File)) {
+    $rel = $pf.FullName.Substring($pd.Length + 1).Replace('\', '/')
+    $rdir = "/data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p/" + (Split-Path $rel -Parent).Replace('\', '/')
+    if ((Split-Path $rel -Parent)) { Invoke-Adb shell "su -c 'mkdir -p $rdir'" }
+    Invoke-Adb push $pf.FullName "/data/local/tmp/${p}_$([IO.Path]::GetFileName($rel))"
+    Invoke-Adb shell "su -c 'mv /data/local/tmp/${p}_$([IO.Path]::GetFileName($rel)) $rdir/$([IO.Path]::GetFileName($rel))'"
+  }
+  Invoke-Adb shell "su -c 'chown -R system:982 /data/local/omarchy/rootfs/home/droid/.config/omarchy/plugins/$p'"
 }
 Invoke-Adb shell "su -c 'mkdir -p /data/local/omarchy/rootfs/home/droid/.config/hypr'"
 foreach ($h in @("monitors.lua", "looknfeel.lua", "input.lua", "autostart.lua", "bindings.lua")) {
