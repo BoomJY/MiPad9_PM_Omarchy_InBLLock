@@ -129,7 +129,7 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | 官方原装悬浮键盘背光 | ✅ | `o3-kbd-backlight` 通过 `/dev/nanodev0` 控制官方原装悬浮键盘（Nanosic MCU）背光 0–100%，接管 `omarchy-brightness-keyboard`（Fn 背光键 / `Ctrl`+亮度键 / 锁屏关灯与唤醒恢复 + OSD） |
 | Android ↔ Omarchy 切换 | ✅ | 顶栏 `Android` 按钮（4 秒内二次点击 `再点确认` → `o3-exit`）↔ 桌面 `Omarchy` App（`setsid` + cgroup 逃逸）；切回 Android 前预清理 `netd` 残留 Wi-Fi 物理网络与 `o3-drm-session` 的 `ip rule 9000`，避免出现「Wi-Fi 已连接但无默认网络」 |
 | 本地 AI（`llama.cpp` + 小模型编排） | ✅ | `1.2.0-dev` (`5090ef2`)；**主脑（云端）+ 本地约 1B 组合小模型**：`Qwen3.5-0.8B` 路由 `:8083` + `LFM2.5-VL-450M` 看屏视觉 `:8082` + `MiniCPM5-1B` 中文快答 `:8084` + `LFM3-1.7B` 轻量主端口 `:8080`；由 `o3-llm` / `o3-small-models` 与顶栏 `o3.llm` 面板按需启停 |
-| 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`），`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000` |
+| 独立 4-CU NPU 引擎 | ✅ | `o3_npu_llm_fast.c`（零 `llama.cpp`）`L0 Q / Down(split=7)` 自检 `max_abs_err=0.000000`；新增 `o3_npu_vit_lfm.c` + `convert_lfm25_mmproj_o3npu.py`：**LFM2.5-VL-450M Vision Encoder 上 NPU**，12 层 ViT + 2 层 projector 共 50 个 INT8 GEMM，加载 ~60 ms，`256×256→64×1024` 约 `107–113 ms`（patch 4 + NPU GEMM 26 + 6 核注意力 28 + 算子 41），与 llama.cpp `mmproj` 参考 cos 0.983 |
 | XRING Dive 桌面助手 | ✅ | `o3.dive` 顶栏入口 + 桌面悬浮条：主脑模型（OpenCode/DeepSeek 等）负责规划，本地 0.8B 路由 + 450M 看屏 + 1B 中文快答负责低延迟感知；支持语音/文字、设置页面、连续对话、TTS 播报与音量、`SUPER+D` 唤醒 |
 | 平板触控键盘（wvkbd + fcitx5） | ✅ | 定制 `wvkbd-mobintl` 中文布局（含 `Super` 键、可停靠/悬浮），`o3-osk` 与 `o3-osk-watch` 触控自动弹窗 + `SUPER+K` 切换，兼容 fcitx5 中文拼音 |
 | Steam / PC 游戏支持（PanVK） | 🧪 | 内置隔离版 **PanVK Mali-G2 Preview 4**（Vulkan `1.4.363`）+ DXVK 兼容层（`VK_LAYER_O3_panvk_dxvk_compat`）+ `libo3_sysvipc.so` + `o3-game-boost` + `o3-steam-setup` 一键安装原生 ARM64 Steam / FEX / Proton；`o3.steam` 顶栏插件一键启动 |
@@ -173,6 +173,14 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | **Decode (t/s)** | `14.47–14.94`（纯 NPU `16.33`） | `46.94` | `55.19–61.43` |
 
 - 关键发现：`midaMemoryAlloc(..., flags=5)` 绕过 ~`960 MiB` MCU IOVA 上限；`hpc_mbox` 中断固定在 `cpu1`；`gemmMN.elf` 16× L2B 驻留峰值 **`89.26 TOPS (I8×I4)`**，但 L2B Read DMA 仅 `6.60 GB/s`，当前选用直走硬件 TMA 的 `matmul.elf`（冷 DRAM `55.6–60.2 GB/s`）。
+
+### B-2. LFM2.5-VL-450M Vision Encoder 上 4-CU NPU（`npu_engine/o3_npu_vit_lfm.c` + `convert_lfm25_mmproj_o3npu.py`）
+把 `LFM2.5-VL-450M` 的 `mmproj-LFM2.5-VL-450m-Q8_0.gguf` 离线转换为 4K 对齐的 `O3LV v1` 权重（单通道 INT8，97.5 MB；Q/K/V 融合为 `(M,H,3H)` 单次 SGEMM）：
+- 12 层 ViT（LayerNorm + 独立 Q/K/V + GELU-tanh FFN）+ `post_ln` + 2×2 空间 unshuffle + 2 层 projector MLP，共 **50 个 INT8 GEMM** 走 NPU；CPU 6 核跑 LN/GELU/4×4 分块 attention/unshuffle。
+- 实测 `256×256 -> 64×1024`：加载 ~`55–66 ms`，推理 **`107–113 ms`**（patch 4.0 + NPU GEMM 26.4 + attention 6 核 28.7 + CPU 算子 41.0，1530 MHz）；`512×512` ~`576 ms`、`640×480` ~`747 ms`（位置编码自动双线性 + antialias 插值）。
+- 精度：`[SELFTEST] L0 QKV(fused) max_abs_err=0.000000`；与逐行 INT8 参考逐位一致（最终输出 maxdiff 1.2e-4、cos 1.0），与 llama.cpp `mmproj` fp32 参考 cos `0.983`（逐 token 均值 `0.986`，差异来自逐行动态量化在深层激活放大后的舍入）。
+- 关键修复：`npu_alloc` 必须在 `midaMemoryAlloc` 后立刻 `midaMemoryCacheStart/End` 清脏 cache 行，否则 NPU 输出非确定（实验观测到同输入多次 `out_rms` 在 7.98–14.4 间漂移）。
+- 说明：当前为独立可执行引擎（Bionic ELF，需从 Android host `/data/local/tmp` 运行）；llama.cpp 的 `mtmd` 仍走 CPU ViT，接入需在 Android 原生 `llama-server` 构建中替换 `mtmd` vision graph（待办）。AON NPU `.nb`（Gaze/FD 等）仅能被 ISP AOC 子系统经 TEE 驱动，无法像 xnnl 一样离线推理任意图片；VPU 硬解仅走 Android Codec2，Linux 侧无 V4L2 接口。
 
 ---
 
