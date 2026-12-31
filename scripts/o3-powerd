@@ -281,6 +281,17 @@ def apply_profile(name: str, persist: bool = True) -> tuple[bool, str]:
     if write_sysfs("/sys/class/devfreq/gpufreq_core/polling_interval", cfg["gpu_polling_ms"]):
         ok += 1
     for pol, knobs in cfg["xres"].items():
+        gov_path = f"/sys/devices/system/cpu/cpufreq/{pol}/scaling_governor"
+        # After returning from a previous desktop session (or booting Android in between),
+        # Android's power HAL can leave policy4/policy8 on schedutil, which removes the
+        # xres sysfs directory. Restore xres first so the per-cluster knobs below exist.
+        try:
+            with open(gov_path, "r", encoding="utf-8") as fh:
+                cur_gov = fh.read().strip()
+        except OSError:
+            cur_gov = ""
+        if cur_gov != "xres" and write_sysfs(gov_path, "xres"):
+            ok += 1
         base = f"/sys/devices/system/cpu/cpufreq/{pol}/xres"
         for k, v in knobs.items():
             if write_sysfs(f"{base}/{k}", v):
