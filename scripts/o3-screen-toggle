@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Control the panel backlight and lock state (XF86PowerOff, Super+Shift+L, o3-lid-watch).
 # Usage: o3-screen-toggle [toggle|off|on]
-# Backlight-only: on xring_drm a DPMS off/on round-trip leaves the DSI panel
+# Blank via backlight: on xring_drm a DPMS off/on round-trip leaves the DSI panel
 # uninitialized, so we never touch DPMS. Screen-off locks Omarchy and switches
-# o3-powerd to a temporary power-saver profile; wake restores both. State files
+# o3-powerd to standby. The optional 30 Hz mode runs under the same lock. State files
 # are shared with the patched /usr/bin/omarchy-brightness-display so lock-screen
 # idle blank and power-key blank cannot relight each other with a stale value.
 set -u
@@ -100,10 +100,12 @@ turn_off() {
   if command -v omarchy-shell >/dev/null 2>&1; then
     omarchy-shell -q battery screen off >/dev/null 2>&1 &
   fi
+  timeout 3s /usr/local/bin/o3-panel-idle off || true
   log "off mode=$MODE brightness=$cur locked=$already_locked"
 }
 
 turn_on() {
+  timeout 3s /usr/local/bin/o3-panel-idle on || true
   local cur="$1" val prev
   echo on > "$STATE"
   rm -f "$OFF_TS"
@@ -146,6 +148,7 @@ case "$MODE" in
     ;;
   on)
     if [ "$cur" -gt 0 ]; then
+      timeout 3s /usr/local/bin/o3-panel-idle on || true
       # Already lit (e.g. lock screen wake), just sync state/profile/kbd.
       echo on > "$STATE"
       rm -f "$OFF_TS"

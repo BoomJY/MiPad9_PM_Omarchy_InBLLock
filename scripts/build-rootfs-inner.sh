@@ -312,7 +312,7 @@ fi
 # Release scripts/ ALWAYS overlay last as single source of truth
 if [ -d "$SCRIPTS_DIR" ]; then
   for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
-           o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
+           o3-auto-brightness o3-fast-charge o3-panel-idle o3-kbd-backlight o3-patch-omarchy \
            o3-launch-shell o3-shell-restart o3-venus.sh o3-mem-guard; do
     [ -f "$SCRIPTS_DIR/$f" ] || continue
     case "$f" in

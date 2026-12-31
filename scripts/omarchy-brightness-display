@@ -3,7 +3,8 @@
 #
 # On xring_drm a DPMS off/on round-trip leaves the DSI panel uninitialized and
 # the screen stays dark, so blanking/waking is done through panel0-backlight
-# only.  State is shared with o3-screen-toggle (/tmp/o3_screen_state,
+# only. The optional 30 Hz mode runs under the same lock.
+# State is shared with o3-screen-toggle (/tmp/o3_screen_state,
 # /tmp/o3_blank_brightness, /tmp/o3_saved_power_profile) so power-key blanking
 # and lock-screen idle blanking do not fight each other.
 set -u
@@ -77,6 +78,7 @@ if [[ $step == "off" ]]; then
       powerprofilesctl apply-temp standby >/dev/null 2>&1 || powerprofilesctl apply-temp power-saver >/dev/null 2>&1 || true
     fi
     echo 0 > "$BL" 2>/dev/null || true
+    timeout 3s /usr/local/bin/o3-panel-idle off || true
   fi
   exit 0
 fi
@@ -96,6 +98,7 @@ if [[ $state == "off" && $off_ts -gt 0 && $now -ge $off_ts && $((now - off_ts)) 
   exit 0
 fi
 
+timeout 3s /usr/local/bin/o3-panel-idle on || true
 command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q battery screen on >/dev/null 2>&1 &
 
 if [[ $cur -le 0 ]]; then

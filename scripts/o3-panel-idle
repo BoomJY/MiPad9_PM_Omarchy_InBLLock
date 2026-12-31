@@ -1,0 +1,91 @@
+#!/usr/bin/python3 -I
+"""Switch the stock O3 panel under the caller's screen-toggle lock."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+BACKLIGHT = Path("/sys/class/backlight/panel0-backlight/brightness")
+OPT_IN = Path.home() / ".config/o3/panel-idle-30hz"
+ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
+
+
+def ctl(*args):
+    return subprocess.check_output(["hyprctl", *args], timeout=1, text=True)
+
+
+def panel():
+    monitors = json.loads(ctl("-j", "monitors"))
+    if not isinstance(monitors, list) or len(monitors) != 1 or not isinstance(monitors[0], dict):
+        return None
+    m = monitors[0]
+    layout = ("name", "width", "height", "x", "y", "scale", "transform")
+    if tuple(m.get(k) for k in layout) != ("DSI-1", 3408, 2272, 0, 0, 2, 0):
+        return None
+    return m
+
+
+def switch(hz):
+    ctl("-r", "eval", 'hl.monitor({output="DSI-1",mode="3408x2272@%d",'
+        'position="0x0",scale=2})' % hz)
+    time.sleep(0.12)
+    m = panel()
+    return m is not None and m["refreshRate"] == hz
+
+
+def restore(marker):
+    # Leave a failed restore pending for a subsequent wake. Never reload the
+    # entire configuration or overwrite a user's intervening mode change.
+    for _ in range(2):
+        try:
+            m = panel()
+            if m is None:
+                return
+            if m["refreshRate"] != 30 or switch(120):
+                marker.unlink(missing_ok=True)
+                return
+        except ERRORS as exc:
+            print("o3-panel-idle: restore:", exc, file=sys.stderr)
+
+
+def update(action, marker):
+    if action == "on":
+        if marker.exists():
+            restore(marker)
+        return
+    if not OPT_IN.is_file() or BACKLIGHT.read_text().strip() != "0":
+        return
+    m = panel()
+    if not m or m["refreshRate"] != 120:
+        return
+    modes = m.get("availableModes", [])
+    if not {"3408x2272@30.00Hz", "3408x2272@120.00Hz"}.issubset(modes):
+        return
+    marker.touch(mode=0o600)
+    try:
+        if switch(30):
+            return
+    except ERRORS as exc:
+        print("o3-panel-idle: blank:", exc, file=sys.stderr)
+    restore(marker)
+
+
+def main(action):
+    # The lid watcher may not inherit the Hyprland session environment.
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    sockets = [p for p in (runtime / "hypr").glob("*/.socket.sock") if p.is_socket()]
+    if len(sockets) != 1:
+        return
+    session = sockets[0].parent
+    os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+    os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = session.name
+    update(action, session / "o3-panel-restore")
+
+
+if __name__ == "__main__" and sys.argv[1:] in (["on"], ["off"]):
+    try:
+        main(sys.argv[1])
+    except ERRORS as exc:
+        print("o3-panel-idle:", exc, file=sys.stderr)

@@ -233,6 +233,7 @@ o3-steam-setup
 > 以下为实机踩坑总结，日常使用前建议快速扫一眼：
 
 - **⚠️ 请勿切换 `144Hz` 刷新率**：请保持默认的 **`120Hz`**（`3408×2272@120Hz`），切换 `144Hz` 易引发闪屏、抖动或显示异常。
+- **实验性熄屏降频**：在 Omarchy 终端执行 `mkdir -p ~/.config/o3 && touch ~/.config/o3/panel-idle-30hz` 开启。仅在默认单屏布局下，背光归零后将 DSI-1 从 120 Hz 切到 30 Hz，唤醒时恢复 120 Hz。电源键、合盖和锁屏自动熄屏共用此策略。若出现闪屏或唤醒异常，执行 `rm -f ~/.config/o3/panel-idle-30hz` 取消，必要时执行 `hyprctl reload` 恢复默认配置。
 - **👆 跟手性与自动亮度**：触控/触控板跟手性调校已优化；**自动亮度与环境光联动**已上线：`o3_sensor_bridge` 直连仍在线的 `ISensors/default` 读取 SIP3635 环境光（`SIP3635 Ambient Light Sensor Strm`），`o3-auto-brightness` 对数曲线平滑驱动背光并做缓入缓出渐变（无跳变）；**眼神看屏幕提亮 + 无人节能调暗**由 `o3-gaze-detect`（Haar 人脸+眼部检测，带时间迟滞防抖、自适应采样间隔和限帧降功耗，320×240 低分辨率低优先级流，其他应用用摄像头时自动让路，熄屏/锁屏自动关闭；默认 `--idle-sleep 30`，连续 30 秒无人脸且无触控/按键输入（监听 evdev 输入设备 + Hyprland socket2）后主动断开摄像头彻底关闭传感器，任何按键/触控立即唤醒重连，睡眠期间仍保持 `available:true, face:false` 让无人节能变暗继续生效）驱动：注视时平滑提亮约 +18%，连续 12 秒无人且检测正常时平滑降至 **5% 极低背光**节能（锁屏 8 秒无操作后同样降至节能亮度，任何触控/按键立即恢复）；默认可用 `~/.config/o3/gaze.off` 或 `~/.config/o3/auto-brightness.off` 关闭，`o3-auto-brightness --no-eco` / `--eco-pct` / `--absent-after` 可调。
 - **🌐 Wi-Fi 冲突已修复**：早期版本切回 Omarchy 时可能同时存在 `NetworkManager` 与 `vendor wpa_supplicant` 导致断网（浏览器视频无法加载），最新 `main`（`e3cbbc9`）已在 `wifi_start()` 中修复。
 - **🤖 `Qwen3.5` 首字提速**：默认开启思考模式，调用 API 时加 `"chat_template_kwargs": {"enable_thinking": false}` 可直接秒出正文 `content`。
