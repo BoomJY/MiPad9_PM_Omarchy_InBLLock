@@ -1,6 +1,6 @@
 #!/bin/bash
 # o3-launch-shell - start Omarchy's shell (Quickshell) without systemd, with the same environment
-# omarchy-launch-shell uses. The stock launcher pipes output through systemd-cat, which needs a
+# omarchy-launch-shell sets. The stock launcher pipes output through systemd-cat, which needs a
 # journal this container does not have.
 export PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin
 : "${OMARCHY_PATH:=/usr/share/omarchy}"; export OMARCHY_PATH
@@ -22,6 +22,16 @@ if [ -S /run/venus/vtest.sock ]; then
   export VN_PERF="${VN_PERF:-no_cmd_batching,no_async_present}"
   export ZINK_DEBUG="${ZINK_DEBUG:-norp}"
   export HYPRLAND_EGL_NO_MODIFIERS="${HYPRLAND_EGL_NO_MODIFIERS:-1}"
+fi
+
+# Only launch Quickshell inside Hyprland's private mount namespace. In the Android host
+# namespace /dev/shm is 0755 root-only, which breaks omasnap screenshots and Electron apps
+# spawned from the shell (VS Code, Chromium). Use /usr/local/bin/o3-shell-restart to restart
+# the shell safely.
+_H=$(pgrep -x Hyprland 2>/dev/null | head -n 1)
+if [ -n "$_H" ] && [ "$(readlink /proc/self/ns/mnt 2>/dev/null)" != "$(readlink "/proc/$_H/ns/mnt" 2>/dev/null)" ]; then
+  echo "o3-launch-shell: wrong mount namespace (not Hyprland's); use /usr/local/bin/o3-shell-restart" >&2
+  exit 1
 fi
 
 # Prevent duplicate Quickshell instances: both /usr/share/omarchy/default/hypr/autostart.lua
