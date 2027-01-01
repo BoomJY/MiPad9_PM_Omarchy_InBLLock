@@ -69,6 +69,7 @@ cleanup() {
   pkill -f '[o]3-lid-watch' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-idle-guard' 2>/dev/null
   pkill -f '[o]3-mem-guard' 2>/dev/null
+  pkill -x o3_npu_sidecar 2>/dev/null || true
   pkill -u "$SUID_" -f 'o3-auto-brightness' 2>/dev/null
   pkill -u "$SUID_" -f 'o3-gaze-detect' 2>/dev/null
   pkill -f '[o]3-fast-charge' 2>/dev/null
@@ -204,6 +205,12 @@ if [ -x /usr/local/bin/o3-mem-guard ] && ! pgrep -f "[o]3-mem-guard" >/dev/null 
 fi
 if [ -x /usr/local/bin/o3-fast-charge ] && ! pgrep -f "[o]3-fast-charge" >/dev/null 2>&1; then
   nohup /usr/local/bin/o3-fast-charge daemon >>/run/o3-logs/fast-charge.log 2>&1 < /dev/null &
+fi
+# Resident LFM2.5-VL vision encoder sidecar (Bionic daemon in the Android host
+# namespace; glibc llama-server in this chroot talks to it over
+# /run/o3-logs/o3_npu_sidecar.sock and falls back to CPU when absent).
+if [ -x /proc/1/root/data/local/omarchy/o3_npu_sidecar ] && [ -f /proc/1/root/data/local/omarchy/games/models/lfm25-vl-450m/lfm_mmproj_o3npu.bin ] && ! pgrep -x o3_npu_sidecar >/dev/null 2>&1; then
+  chroot /proc/1/root /system/bin/sh -c 'export PATH=/system/bin:/vendor/bin; export LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/hw; /system/bin/setsid /data/local/omarchy/o3_npu_sidecar /data/local/omarchy/games/models/lfm25-vl-450m/lfm_mmproj_o3npu.bin >> /data/local/omarchy/logs/o3_npu_sidecar.log 2>&1 < /dev/null &' 2>/dev/null || true
 fi
 
 if [ -x /usr/local/bin/o3-bluez-shim ] && [ -x /opt/o3-bt-venv/bin/python ] && ! pgrep -f o3-bluez-shim >/dev/null 2>&1; then

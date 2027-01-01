@@ -3,6 +3,7 @@
 Qwen3.5-0.8B router :8083 + LFM2.5-VL-450M vision :8082 + MiniCPM5-1B chat :8084.
 """
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -30,11 +31,15 @@ def online(base):
         return False
 
 
+def sidecar_ready():
+    return os.path.exists("/run/o3-logs/o3_npu_sidecar.sock")
+
+
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else "status"
     if arg in ("start", "stop", "restart", "router", "vision", "cpm",
                "start-router", "start-vision", "start-cpm",
-               "stop-router", "stop-vision", "stop-cpm"):
+               "stop-router", "stop-vision", "stop-cpm", "npu", "start-npu", "stop-npu"):
         rc, out, err = run_host(arg)
         print(json.dumps({
             "ok": rc == 0,
@@ -42,6 +47,7 @@ def main():
             "router": online(ROUTER),
             "vision": online(VISION),
             "cpm": online(CPM),
+            "npu_sidecar": sidecar_ready(),
             "out": (out or "").strip()[-300:],
             "err": (err or "").strip()[-200:],
         }, ensure_ascii=False))
@@ -50,6 +56,7 @@ def main():
         "router": online(ROUTER),
         "vision": online(VISION),
         "cpm": online(CPM),
+        "npu_sidecar": sidecar_ready(),
     }, ensure_ascii=False))
     return 0
 

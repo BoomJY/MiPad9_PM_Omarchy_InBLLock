@@ -1,0 +1,206 @@
+--- a/mtmd-subcontext.cpp
++++ b/mtmd-subcontext.cpp
+@@ -23,6 +23,12 @@
+ #include <stdexcept>
+ #include <utility>
+ #include <vector>
++
++#include <cerrno>
++#include <mutex>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
+ 
+ // ggml_backend_cpu_set_n_threads(backend_cpu, n_threads);
+ static void mtmd_backend_cpu_set_n_threads(ggml_backend_t backend_cpu, int n_threads) {
+@@ -1213,6 +1219,178 @@
+     return true;
+ }
+ 
++
++// Optional XRING O3 NPU sidecar fast path for LFM2.5-VL (Bionic daemon over
++// /run/o3-logs/o3_npu_sidecar.sock). Returns true and fills params->out_embd
++// when the sidecar answered successfully; returns false to fall back to the
++// CPU ggml graph. Set O3_NPU_SIDECAR_SOCK=0 to disable.
++static bool mtmd_o3_npu_lfm2_encode(mtmd_subcontext * self, mtmd_subctx_encode_params * params) {
++    if (params == nullptr || params->out_embd == nullptr || params->imgs == nullptr) return false;
++    if (params->gen_process != MTMD_SUBCTX_GEN_PROCESS_GEN_UNKNOWN) return false;
++    if (self->model.proj_type != PROJECTOR_TYPE_LFM2) return false;
++    const mtmd_image_f32_batch & imgs = *params->imgs;
++    if (imgs.is_audio || imgs.is_video || imgs.entries.size() != 1) return false;
++    const mtmd_image_f32 & img = imgs.entries[0];
++    if (img.is_placeholder()) return false;
++    const int align = self->model.hparams.patch_size * std::max(1, self->model.hparams.n_merge);
++    const int w = img.nx();
++    const int h = img.ny();
++    if (align <= 0 || w <= 0 || h <= 0 || (w % align) != 0 || (h % align) != 0) return false;
++
++    const char * env_sock = std::getenv("O3_NPU_SIDECAR_SOCK");
++    if (env_sock != nullptr && std::strcmp(env_sock, "0") == 0) return false;
++    const char * sock_path = (env_sock != nullptr && env_sock[0] != '\0') ? env_sock : "/run/o3-logs/o3_npu_sidecar.sock";
++
++    const int64_t n_embd_out = self->model.n_mmproj_embd();
++    const int64_t n_tokens_expected = self->model.n_output_tokens(&img, false);
++    const size_t n_elements = (size_t) n_tokens_expected * (size_t) n_embd_out;
++    if (n_tokens_expected <= 0 || n_embd_out <= 0) return false;
++    const size_t expected_elems = params->output ? params->output->n_elements : params->out_embd->size();
++    if (expected_elems != 0 && expected_elems != n_elements) {
++        LOG_WRN("%s: output buffer has %zu elements but expected %zu\n", __func__, expected_elems, n_elements);
++        return false;
++    }
++    const size_t n_bytes = (size_t) w * (size_t) h * 3;
++
++    static std::mutex npu_mu;
++    static int npu_fd = -1;
++    static bool npu_warned = false;
++    std::lock_guard<std::mutex> lock(npu_mu);
++
++    auto close_fd = []() {
++        if (npu_fd >= 0) { ::close(npu_fd); npu_fd = -1; }
++    };
++    auto send_all = [&](const void * buf, size_t n) -> bool {
++        const uint8_t * p = (const uint8_t *) buf;
++        size_t sent = 0;
++        while (sent < n) {
++            ssize_t r = ::send(npu_fd, p + sent, n - sent, MSG_NOSIGNAL);
++            if (r < 0) { if (errno == EINTR) continue; return false; }
++            if (r == 0) return false;
++            sent += (size_t) r;
++        }
++        return true;
++    };
++    auto recv_exact = [&](void * buf, size_t n) -> bool {
++        uint8_t * p = (uint8_t *) buf;
++        size_t got = 0;
++        while (got < n) {
++            ssize_t r = ::recv(npu_fd, p + got, n - got, 0);
++            if (r < 0) { if (errno == EINTR) continue; return false; }
++            if (r == 0) return false;
++            got += (size_t) r;
++        }
++        return true;
++    };
++    auto recv_line = [&](std::string & line) -> bool {
++        line.clear();
++        for (;;) {
++            char ch;
++            ssize_t r = ::recv(npu_fd, &ch, 1, 0);
++            if (r < 0) { if (errno == EINTR) continue; return false; }
++            if (r == 0) return false;
++            if (ch == '\n') return true;
++            if (line.size() < 512) line.push_back(ch);
++        }
++    };
++    auto connect_sock = [&]() -> bool {
++        int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
++        if (fd < 0) return false;
++        struct sockaddr_un addr;
++        std::memset(&addr, 0, sizeof(addr));
++        addr.sun_family = AF_UNIX;
++        if (std::strlen(sock_path) >= sizeof(addr.sun_path)) { ::close(fd); return false; }
++        std::strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1);
++        if (::connect(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0) { ::close(fd); return false; }
++        npu_fd = fd;
++        return true;
++    };
++
++    if (npu_fd < 0 && !connect_sock()) {
++        if (!npu_warned) {
++            LOG_WRN("%s: NPU sidecar not reachable at %s, falling back to CPU vision encoder\n", __func__, sock_path);
++            npu_warned = true;
++        }
++        return false;
++    }
++
++    // Convert normalized float RGB back to uint8 RGB24 for the NPU sidecar.
++    std::vector<uint8_t> rgb(n_bytes);
++    {
++        const auto & src = img.get_ro_buf();
++        const float * mean = self->model.hparams.image_mean;
++        const float * stdv = self->model.hparams.image_std;
++        const size_t n_pix = (size_t) w * (size_t) h;
++        for (size_t i = 0; i < n_pix * 3; i++) {
++            int c = (int) (i % 3);
++            float v = (src[i] * stdv[c] + mean[c]) * 255.0f;
++            if (v < 0.0f) v = 0.0f;
++            if (v > 255.0f) v = 255.0f;
++            rgb[i] = (uint8_t) (v + 0.5f);
++        }
++    }
++
++    char req[128];
++    const int req_len = std::snprintf(req, sizeof(req), "ENCODE_INLINE %d %d %zu\n", w, h, n_bytes);
++    std::string line;
++    auto do_exchange = [&]() -> bool {
++        if (!send_all(req, (size_t) req_len)) return false;
++        if (!send_all(rgb.data(), n_bytes)) return false;
++        if (!recv_line(line)) return false;
++        if (line.compare(0, 3, "OK ") != 0) {
++            LOG_WRN("%s: NPU sidecar error: %s\n", __func__, line.c_str());
++            return false;
++        }
++        int n_tok = 0, dim = 0;
++        if (std::sscanf(line.c_str(), "OK n_tokens=%d dim=%d", &n_tok, &dim) != 2) return false;
++        if (n_tok != (int) n_tokens_expected || dim != (int) n_embd_out) {
++            LOG_WRN("%s: NPU sidecar returned unexpected shape %d x %d (want %d x %d)\n",
++                    __func__, n_tok, dim, (int) n_tokens_expected, (int) n_embd_out);
++            if (n_tok > 0 && dim > 0) {
++                std::vector<uint8_t> discard((size_t) n_tok * (size_t) dim * 4);
++                recv_exact(discard.data(), discard.size());
++            }
++            return false;
++        }
++        params->out_embd->resize(n_elements);
++        if (!recv_exact(params->out_embd->data(), n_elements * sizeof(float))) return false;
++        return true;
++    };
++
++    bool ok = do_exchange();
++    if (!ok) {
++        close_fd();
++        // One reconnect attempt in case the daemon restarted.
++        if (connect_sock()) ok = do_exchange();
++        if (!ok) close_fd();
++    }
++    if (!ok) {
++        if (!npu_warned) {
++            LOG_WRN("%s: NPU sidecar encode failed, falling back to CPU vision encoder\n", __func__);
++            npu_warned = true;
++        }
++        params->out_embd->clear();
++        return false;
++    }
++    npu_warned = false;
++    double ms = 0.0;
++    const char * msp = std::strstr(line.c_str(), "ms=");
++    if (msp != nullptr) ms = std::strtod(msp + 3, nullptr);
++    const char * dump_path = std::getenv("MTMD_DEBUG_EMBEDDINGS");
++    if (dump_path != nullptr && dump_path[0] != '\0' && std::strcmp(dump_path, "1") != 0) {
++        FILE * f = std::fopen(dump_path, "wb");
++        if (f) {
++            const int32_t hdr[2] = { (int32_t) n_tokens_expected, (int32_t) n_embd_out };
++            std::fwrite(hdr, sizeof(hdr), 1, f);
++            std::fwrite(params->out_embd->data(), sizeof(float), n_elements, f);
++            std::fclose(f);
++        }
++    }
++    LOG_INF("%s: LFM2 NPU sidecar encoded %dx%d -> %d tokens x %d in %.1f ms\n",
++            __func__, w, h, (int) n_tokens_expected, (int) n_embd_out, ms);
++    return true;
++}
++
+ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
+     const mtmd_image_f32_batch & imgs = *params->imgs;
+     int n_batch_cur = imgs.entries.size();
+@@ -1221,6 +1399,11 @@
+     if (!support_batch && n_batch_cur > model.n_temporal_merge()) {
+         LOG_ERR("%s: batch size %d exceeds maximum supported batch/temporal-merge size %d\n", __func__, n_batch_cur, model.n_temporal_merge());
+         return false;
++    }
++
++    // Optional XRING O3 NPU sidecar fast path for LFM2.5-VL (falls back to CPU below).
++    if (mtmd_o3_npu_lfm2_encode(this, params)) {
++        return true;
+     }
+ 
+     // if buffers are not allocated, we need to do a warmup run to allocate them

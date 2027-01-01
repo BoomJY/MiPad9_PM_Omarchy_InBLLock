@@ -22,6 +22,17 @@ VISION_PORT="8082"
 VISION_LOG="/data/local/tmp/o3_llm/small_vision.log"
 VISION_PID="/data/local/tmp/o3_llm/small_vision.pid"
 
+# Optional glibc chroot llama.cpp (patched with NPU sidecar hook) for LFM2.5-VL.
+# Falls back to the host Bionic binary when the patched chroot build is absent.
+O3_ROOTFS="/data/local/omarchy/rootfs"
+CHROOT_BIN="/home/droid/Games/llama-cpp/build/bin"
+CHROOT_VISION_MODEL="/home/droid/Games/models/lfm25-vl-450m/LFM2.5-VL-450M-Q4_0.gguf"
+CHROOT_VISION_MMPROJ="/home/droid/Games/models/lfm25-vl-450m/mmproj-LFM2.5-VL-450m-Q8_0.gguf"
+NPU_SIDECAR="/data/local/omarchy/o3_npu_sidecar"
+NPU_MODEL="/data/local/omarchy/games/models/lfm25-vl-450m/lfm_mmproj_o3npu.bin"
+NPU_LOG="/data/local/omarchy/logs/o3_npu_sidecar.log"
+NPU_SOCK="/data/local/omarchy/logs/o3_npu_sidecar.sock"
+
 CPM_MODEL="/data/local/omarchy/games/models/MiniCPM5-1B-Q4_K_M.gguf"
 CPM_ALIAS="minicpm5-1b"
 CPM_PORT="8084"
@@ -64,7 +75,26 @@ start_router() {
   return 1
 }
 
+start_npu_sidecar() {
+  [ -x "$NPU_SIDECAR" ] || return 0
+  [ -f "$NPU_MODEL" ] || return 0
+  if pgrep -x o3_npu_sidecar >/dev/null 2>&1 && [ -S "$NPU_SOCK" ]; then
+    return 0
+  fi
+  rm -f "$NPU_SOCK" 2>/dev/null || true
+  mkdir -p "$(dirname "$NPU_LOG")" 2>/dev/null || true
+  LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/hw setsid "$NPU_SIDECAR" "$NPU_MODEL" >> "$NPU_LOG" 2>&1 < /dev/null &
+  i=0
+  while [ $i -lt 20 ]; do
+    [ -S "$NPU_SOCK" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
 start_vision() {
+  start_npu_sidecar || true
   if pgrep -f "[o]3-sm-vision" >/dev/null 2>&1; then
     echo "vision: already running"
     return 0
@@ -72,12 +102,30 @@ start_vision() {
   [ -f "$VISION_MODEL" ] || { echo "vision: model missing ($VISION_MODEL)"; return 1; }
   [ -f "$VISION_MMPROJ" ] || { echo "vision: mmproj missing ($VISION_MMPROJ)"; return 1; }
   : > "$VISION_LOG"
+  if [ -d "$O3_ROOTFS" ] && [ -x "$O3_ROOTFS$CHROOT_BIN/llama-server" ]; then
+    [ -e "$O3_ROOTFS$CHROOT_BIN/o3-sm-vision" ] || ln -sfn llama-server "$O3_ROOTFS$CHROOT_BIN/o3-sm-vision"
+    chroot "$O3_ROOTFS" /usr/bin/env -i HOME=/home/droid USER=droid LOGNAME=droid PATH=/usr/local/bin:/usr/bin:/bin \
+      /usr/bin/taskset 3f0 "$CHROOT_BIN/o3-sm-vision" \
+      -m "$CHROOT_VISION_MODEL" --mmproj "$CHROOT_VISION_MMPROJ" --alias "$VISION_ALIAS" \
+      -ngl 0 -dev none -lzm on -lm dio -c 4096 --no-host -b 512 -ub 256 -np 1 -t 4 \
+      --host 127.0.0.1 --port "$VISION_PORT" > "$VISION_LOG" 2>&1 < /dev/null &
+    echo $! > "$VISION_PID"
+    if wait_http "$VISION_PORT" "$VISION_LOG" "$(cat "$VISION_PID")"; then
+      local enc="CPU"
+      [ -S "$NPU_SOCK" ] && enc="NPU sidecar"
+      echo "vision: running (pid $(cat "$VISION_PID")) :$VISION_PORT ($enc)"
+      return 0
+    fi
+    echo "vision: chroot glibc launch failed, falling back to host Bionic"
+    tail -n 8 "$VISION_LOG" 2>/dev/null
+    : > "$VISION_LOG"
+  fi
   taskset 3f0 ./o3-sm-vision -m "$VISION_MODEL" --mmproj "$VISION_MMPROJ" --alias "$VISION_ALIAS" \
     -ngl 0 -dev none -lzm on -lm dio -c 4096 --no-host -b 512 -ub 256 -np 1 -t 4 \
     --host 127.0.0.1 --port "$VISION_PORT" > "$VISION_LOG" 2>&1 < /dev/null &
   echo $! > "$VISION_PID"
   if wait_http "$VISION_PORT" "$VISION_LOG" "$(cat "$VISION_PID")"; then
-    echo "vision: running (pid $(cat "$VISION_PID")) :$VISION_PORT"
+    echo "vision: running (pid $(cat "$VISION_PID")) :$VISION_PORT (host Bionic, CPU encoder)"
     return 0
   fi
   echo "vision: failed to start"
@@ -132,6 +180,18 @@ status_one() {
   fi
 }
 
+status_npu_sidecar() {
+  if pgrep -x o3_npu_sidecar >/dev/null 2>&1; then
+    if [ -S "$NPU_SOCK" ]; then
+      echo "npu-sidecar: running (pid $(pgrep -x o3_npu_sidecar | head -n 1)) socket ready"
+    else
+      echo "npu-sidecar: running (pid $(pgrep -x o3_npu_sidecar | head -n 1)) no socket"
+    fi
+  else
+    echo "npu-sidecar: stopped"
+  fi
+}
+
 case "${1:-status}" in
   start)
     start_router
@@ -155,7 +215,10 @@ case "${1:-status}" in
     status_one "[o]3-sm-router" "$ROUTER_PORT" router
     status_one "[o]3-sm-vision" "$VISION_PORT" vision
     status_one "[o]3-sm-cpm" "$CPM_PORT" cpm
+    status_npu_sidecar
     ;;
+  npu|start-npu) start_npu_sidecar && echo "npu-sidecar: ready" || echo "npu-sidecar: unavailable" ;;
+  stop-npu) pkill -x o3_npu_sidecar 2>/dev/null || true; rm -f "$NPU_SOCK" 2>/dev/null || true; echo "npu-sidecar: stopped" ;;
   router|start-router)
     start_router
     ;;

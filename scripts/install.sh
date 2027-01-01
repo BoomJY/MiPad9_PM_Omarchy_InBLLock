@@ -97,7 +97,7 @@ echo "=== [4/6] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/flclash" /data/local/tmp/flclash
 
 # Prebuilt host bridge binaries (optional if checkout carries prebuilt/)
-for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge; do
+for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge npu/o3_npu_sidecar; do
   [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "/data/local/tmp/${rel##*/}"
 done
 if [ -d "$ROOT/prebuilt/rootfs" ]; then
@@ -178,13 +178,14 @@ fi
   chown system:982 /data/local/omarchy/logs/o3-exit.log
   chmod 666 /data/local/omarchy/logs/o3-exit.log
   chroot \"\$R\" /usr/bin/pacman -S --needed --noconfirm iw >/dev/null 2>&1 || true
-  for _bin in o3_aidl_audio_sink o3_aidl_audio_source o3_aidl_bt_bridge o3_cam_bridge o3_aidl_fp_bridge o3_sensor_bridge; do
+  for _bin in o3_aidl_audio_sink o3_aidl_audio_source o3_aidl_bt_bridge o3_cam_bridge o3_aidl_fp_bridge o3_sensor_bridge o3_npu_sidecar; do
     case \"\$_bin\" in
       o3_aidl_audio_sink|o3_aidl_audio_source) d=\"\$B/audio\" ;;
       o3_aidl_bt_bridge) d=\"\$B/bluetooth\" ;;
       o3_cam_bridge) d=\"\$B/camera\" ;;
       o3_aidl_fp_bridge) d=\"\$B/fingerprint\" ;;
       o3_sensor_bridge) d=\"\$B/sensors\" ;;
+      o3_npu_sidecar) d=\"\$B\" ;;
     esac
     if [ -f \"/data/local/tmp/\$_bin\" ]; then mkdir -p \"\$d\"; mv \"/data/local/tmp/\$_bin\" \"\$d/\$_bin\"; chmod 755 \"\$d/\$_bin\"; fi
   done

@@ -152,6 +152,7 @@ def main():
                 npu = (r.status == 200)
         except Exception:
             npu = False
+        sidecar = os.path.exists("/run/o3-logs/o3_npu_sidecar.sock")
         print(json.dumps({
             "running": main_running,
             "pid": pid,
@@ -161,6 +162,7 @@ def main():
             "port": port,
             "avail_mb": avail_mb,
             "npu_running": npu,
+            "npu_sidecar": sidecar,
             "small_router": router,
             "small_vision": vision,
             "small_cpm": cpm,

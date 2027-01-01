@@ -116,7 +116,8 @@ $preHost = @(
   @{ src = "prebuilt\host\bluetooth\o3_aidl_bt_bridge";   dst = "/data/local/tmp/o3_aidl_bt_bridge" },
   @{ src = "prebuilt\host\camera\o3_cam_bridge";          dst = "/data/local/tmp/o3_cam_bridge" },
   @{ src = "prebuilt\host\fingerprint\o3_aidl_fp_bridge"; dst = "/data/local/tmp/o3_aidl_fp_bridge" },
-  @{ src = "prebuilt\host\sensors\o3_sensor_bridge";      dst = "/data/local/tmp/o3_sensor_bridge" }
+  @{ src = "prebuilt\host\sensors\o3_sensor_bridge";      dst = "/data/local/tmp/o3_sensor_bridge" },
+  @{ src = "prebuilt\host\npu\o3_npu_sidecar";            dst = "/data/local/tmp/o3_npu_sidecar" }
 )
 foreach ($item in $preHost) {
   $p = Join-Path $ROOT $item.src
@@ -220,7 +221,8 @@ for pair in \
   "o3_aidl_bt_bridge:$B/bluetooth/o3_aidl_bt_bridge" \
   "o3_cam_bridge:$B/camera/o3_cam_bridge" \
   "o3_aidl_fp_bridge:$B/fingerprint/o3_aidl_fp_bridge" \
-  "o3_sensor_bridge:$B/sensors/o3_sensor_bridge"; do
+  "o3_sensor_bridge:$B/sensors/o3_sensor_bridge" \
+  "o3_npu_sidecar:$B/o3_npu_sidecar"; do
   src="/data/local/tmp/${pair%%:*}"; dst="${pair#*:}"
   [ -f "$src" ] && mv "$src" "$dst" && chmod 755 "$dst"
 done
