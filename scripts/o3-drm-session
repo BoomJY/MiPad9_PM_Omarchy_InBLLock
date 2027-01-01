@@ -79,7 +79,9 @@ cleanup() {
   pkill -u "$SUID_" -x parec 2>/dev/null
   pkill -u "$SUID_" -f 'socat.*127\.0\.0\.1:471[45]' 2>/dev/null
   pkill -u "$SUID_" -f "o3-mic-bridge" 2>/dev/null; pkill -u "$SUID_" -f "o3-pw-camera" 2>/dev/null
-  for d in wireplumber pipewire-pulse pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
+  pkill -u "$SUID_" -x pipewire-pulse 2>/dev/null
+  for d in wireplumber pipewire; do pkill -u "$SUID_" -x "$d" 2>/dev/null; done
+  pkill -x owlyd 2>/dev/null
   # Stop session system daemons so stale processes cannot remain trapped in this dead mount ns
   # and block the next session's pgrep guards (Wi-Fi UI, audio bridge, powerd, D-Bus).
   pkill -x NetworkManager 2>/dev/null
@@ -92,6 +94,7 @@ cleanup() {
   pkill -x udisksd 2>/dev/null
   pkill -f '[o]marchy-drive-automount' 2>/dev/null
   pkill -f '[f]ake-o3-logind\.py' 2>/dev/null
+  pkill -f '[o]3-systemd.py _login1-daemon' 2>/dev/null
   pkill -f '[r]ustdesk --service' 2>/dev/null
   if [ -f /run/dbus/pid ]; then
     kill "$(cat /run/dbus/pid 2>/dev/null)" 2>/dev/null || true
@@ -194,6 +197,11 @@ fi
 if [ -x /usr/lib/upowerd ] && ! pgrep -x upowerd >/dev/null 2>&1; then
   nohup /usr/lib/upowerd >>/run/o3-logs/upowerd.log 2>&1 </dev/null &
 fi
+# Unified org.freedesktop.login1 daemon (covers RustDesk, Omarchy sleep/lid
+# checks, systemd-inhibit, and loginctl queries without real logind).
+if [ -x /usr/local/bin/o3-logind-daemon ] && ! pgrep -f '[o]3-systemd.py _login1-daemon' >/dev/null 2>&1; then
+  nohup /usr/local/bin/o3-logind-daemon >>/run/o3-logs/logind.log 2>&1 </dev/null &
+fi
 if [ -x /usr/local/bin/o3-powerd ] && ! pgrep -f "[o]3-powerd" >/dev/null 2>&1; then
   nohup /usr/local/bin/o3-powerd >>/run/o3-logs/powerd.log 2>&1 </dev/null &
 fi
@@ -233,6 +241,13 @@ if [ -x /usr/bin/NetworkManager ] && [ -x /usr/bin/wpa_supplicant ] && ! pgrep -
   nohup /usr/bin/wpa_supplicant -u -s -O /run/wpa_supplicant >>/run/o3-logs/wpa_supplicant.log 2>&1 </dev/null &
   sleep 0.5
   nohup /usr/bin/NetworkManager --no-daemon >>/run/o3-logs/nm.log 2>&1 </dev/null &
+fi
+
+# Owly's radio service (for omdrop-owl): D-Bus activation goes through systemd
+# (SystemdService=owlyd.service), which can't run here, so start owlyd directly.
+if [ -x /usr/lib/owly/owlyd ] && ! pgrep -x owlyd >/dev/null 2>&1; then
+  mkdir -p /run/owly && chmod 755 /run/owly
+  nohup /usr/lib/owly/owlyd >>/run/o3-logs/owlyd.log 2>&1 </dev/null &
 fi
 
 for d in pipewire pipewire-pulse wireplumber; do

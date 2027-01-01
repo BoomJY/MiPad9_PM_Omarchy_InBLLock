@@ -1,4 +1,4 @@
-# Incremental o3-only updater (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.4
+# Incremental o3-only updater (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.5
 # Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
 # Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless -IncludeHypr).
 # Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
@@ -90,10 +90,16 @@ foreach ($pl in @("o3.android", "o3.camera", "o3.dolby", "o3.osk", "o3.hub", "o3
 }
 
 # Prebuilt rootfs Bluetooth v2 + Floating OSK + Touch Gestures + PanVK Steam Gaming Stack + Local AI
-foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "wvkbd-mobintl", "o3-llm", "o3-small-ctl.py", "o3-small-models", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam", "venus-rt-run", "o3-gamescope-1080p")) {
+foreach ($b in @("o3-bluez-shim", "o3-vkbd", "o3-osk", "o3-osk-watch", "wvkbd-mobintl", "o3-llm", "o3-small-ctl.py", "o3-small-models", "omarchy-osk-toggle", "o3-hub", "o3-game-boost", "o3-steam", "o3-steam-setup", "panvk-run", "panvk-linux-steam", "venus-rt-run", "o3-gamescope-1080p", "systemctl", "journalctl", "loginctl", "timedatectl", "hostnamectl", "localectl", "systemd-run", "systemd-inhibit", "systemd-cat", "systemd-notify", "uwsm", "uwsm-app", "pkexec", "fakeroot", "busctl", "o3-logind-daemon", "o3-dbus-activate", "o3-rustdesk-service", "rustdesk")) {
   $bp = Join-Path $ROOT "prebuilt\rootfs\usr\local\bin\$b"
   if (Test-Path $bp) { Invoke-Adb push $bp "$STAGE/scripts/$b" | Out-Null }
 }
+$sysEngine = Join-Path $ROOT "prebuilt\rootfs\usr\local\libexec\o3-systemd.py"
+if (Test-Path $sysEngine) { Invoke-Adb push $sysEngine "$STAGE/scripts/o3-systemd.py" | Out-Null }
+$omdropEngine = Join-Path $ROOT "prebuilt\rootfs\usr\local\libexec\o3-omdrop-systemd.py"
+if (Test-Path $omdropEngine) { Invoke-Adb push $omdropEngine "$STAGE/scripts/o3-omdrop-systemd.py" | Out-Null }
+$fakeLogind = Join-Path $ROOT "prebuilt\rootfs\usr\local\lib\rustdesk-o3\fake-o3-logind.py"
+if (Test-Path $fakeLogind) { Invoke-Adb push $fakeLogind "$STAGE/scripts/fake-o3-logind.py" | Out-Null }
 # Dive assistant project (daemon, CLI wrappers, input tool source & prebuilt binary)
 $diveDir = Join-Path $ROOT "prebuilt\rootfs\home\droid\Projects\MiPad-omarchy-dive"
 if (Test-Path $diveDir) {
@@ -232,6 +238,14 @@ for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesc
          o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
 done
+for f in systemctl journalctl loginctl timedatectl hostnamectl localectl systemd-run systemd-inhibit \
+         systemd-cat systemd-notify uwsm uwsm-app pkexec fakeroot busctl \
+         o3-logind-daemon o3-dbus-activate o3-rustdesk-service rustdesk; do
+  inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
+done
+inst "$STAGE/scripts/o3-systemd.py" "$R/usr/local/libexec/o3-systemd.py" 755 "0:0"
+inst "$STAGE/scripts/o3-omdrop-systemd.py" "$R/usr/local/libexec/o3-omdrop-systemd.py" 755 "0:0"
+inst "$STAGE/scripts/fake-o3-logind.py" "$R/usr/local/lib/rustdesk-o3/fake-o3-logind.py" 755 "0:0"
 inst "$STAGE/scripts/touch-gestures.py" "$R/usr/local/lib/o3-tablet/touch-gestures.py" 755 "0:0"
 inst "$STAGE/scripts/libo3_panvk_dxvk_compat.so" "$R/usr/local/lib/libo3_panvk_dxvk_compat.so" 755 "0:0"
 inst "$STAGE/scripts/libo3_sysvipc.so" "$R/usr/local/lib/libo3_sysvipc.so" 755 "0:0"

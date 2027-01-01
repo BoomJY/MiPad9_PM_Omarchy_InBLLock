@@ -1,0 +1,52 @@
+#!/bin/bash
+# Root RustDesk service wrapper for this logind-less Omarchy container.
+# Ensures the event device nodes and minimal org.freedesktop.login1 shim used
+# by the uinput service are present, then runs RustDesk's real root service.
+set -u
+LOG_DIR=/run/o3-logs
+mkdir -p "$LOG_DIR"
+SHIM=/usr/local/bin/o3-logind-daemon
+SHIM_FALLBACK=/usr/local/lib/rustdesk-o3/fake-o3-logind.py
+SHIM_CMD='^/usr/bin/python3 /usr/local/libexec/o3-systemd\.py _login1-daemon'
+LEGACY_SHIM_CMD='^/usr/bin/python3 /usr/local/lib/rustdesk-o3/fake-o3-logind\.py$'
+
+# RustDesk's evdev fork calls UI_DEV_CREATE and immediately opens
+# /dev/input/eventN, without waiting for the asynchronous device node creator.
+# Pre-create the event character nodes (major 13, minor 64+N) so that open
+# succeeds as soon as the kernel registers the new uinput device.
+precreate_event_nodes() {
+  mkdir -p /dev/input
+  local i node minor
+  for i in $(seq 0 63); do
+    node="/dev/input/event$i"
+    [ -e "$node" ] && continue
+    minor=$((64 + i))
+    if ! mknod -m 660 "$node" c 13 "$minor" 2>>"$LOG_DIR/rustdesk-service.log"; then
+      echo "o3-rustdesk-service: failed to create $node (13:$minor)" >>"$LOG_DIR/rustdesk-service.log"
+    fi
+  done
+}
+precreate_event_nodes
+
+has_login1() {
+  dbus-send --system --print-reply --dest=org.freedesktop.DBus \
+    /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+    string:org.freedesktop.login1 2>/dev/null | grep -q 'boolean true'
+}
+
+if ! has_login1; then
+  # Clear a stale shim that is no longer exporting the bus name.
+  pkill -f "$SHIM_CMD" 2>/dev/null || true
+  pkill -f "$LEGACY_SHIM_CMD" 2>/dev/null || true
+  if [ ! -x "$SHIM" ]; then SHIM="$SHIM_FALLBACK"; fi
+  setsid -f "$SHIM" >>"$LOG_DIR/rustdesk-logind.log" 2>&1 </dev/null
+  for _ in $(seq 1 25); do
+    has_login1 && break
+    sleep 0.2
+  done
+fi
+if ! has_login1; then
+  echo "o3-rustdesk-service: org.freedesktop.login1 shim failed to start" >>"$LOG_DIR/rustdesk-service.log"
+fi
+
+exec /usr/bin/rustdesk --service >>"$LOG_DIR/rustdesk-service.log" 2>&1

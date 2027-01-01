@@ -1,0 +1,19 @@
+#!/bin/sh
+# Shim for fakeroot on kernels without SysV IPC (Android chroot).
+# makepkg's inner packaging phase is run for real as root via sudo instead,
+# so package archives get correct root:root ownership and .MTREE.
+if [ "${1:-}" = "-v" ] || [ "${1:-}" = "--version" ]; then
+  echo "fakeroot version 1.37.2"
+  exit 0
+fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -l|--lib|-f|--faked|-i|-s|-b|--fd-base) shift 2 ;;
+    -u|--unknown-is-real) shift ;;
+    *) shift ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "fakeroot: missing command" >&2; exit 1; }
+export FAKEROOTKEY=1
+exec sudo -E env FAKEROOTKEY=1 FAKEROOT_FD_BASE= PATH="$PATH" "$@"

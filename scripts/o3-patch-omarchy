@@ -18,6 +18,7 @@ Patches both the upstream lock plugin and any active clone lock plugins under
 """
 import os
 import shutil
+import subprocess
 import sys
 
 ROOT = os.environ.get("O3_ROOTFS", "/")
@@ -139,6 +140,35 @@ def patch_omarchy_launch_shell():
     return 0
 
 
+def patch_systemd_compat():
+    """Apply the unified fake-systemd layer's system-side integration:
+    1. Patch /usr/share/dbus-1/system-services Exec=/bin/false entries so
+       D-Bus activation starts o3-logind / owlyd / bluez directly.
+    2. Install /usr/bin wrapper frontends so absolute-path calls
+       (/usr/bin/systemctl, /usr/bin/systemd-run, /usr/bin/pkexec, ...) also
+       route through the unified layer; originals stay as .o3-real.
+    Idempotent and root-only; no-op on non-root or when o3-systemd is absent."""
+    if os.geteuid() != 0:
+        return 0
+    engine = os.path.join(ROOT, "usr/local/libexec/o3-systemd.py")
+    if not os.path.isfile(engine):
+        return 0
+    rc = 0
+    for mode in ("_patch-dbus-services", "_install-usr-bin-wrappers"):
+        try:
+            r = subprocess.run(["/usr/bin/python3", engine, mode],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=30)
+            if r.stdout.strip():
+                print(r.stdout.strip())
+            if r.returncode != 0:
+                rc = r.returncode
+        except Exception as exc:
+            print("o3-patch-omarchy: systemd compat step %s failed: %s" % (mode, exc))
+            rc = 1
+    return rc
+
+
 def main():
     dirs = lock_dirs()
     if not dirs:
@@ -149,6 +179,7 @@ def main():
         rc |= patch_service(os.path.join(d, "Service.qml"))
         rc |= patch_lockview(os.path.join(d, "LockView.qml"))
     rc |= patch_omarchy_launch_shell()
+    rc |= patch_systemd_compat()
     return rc
 
 

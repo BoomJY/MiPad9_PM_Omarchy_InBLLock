@@ -1,0 +1,9 @@
+#!/bin/sh
+# Work around Flutter/GTK OpenGL failure on this device's Wayland/zink setup:
+# run RustDesk's GUI through XWayland with Mesa llvmpipe software rendering.
+# GDK_SCALE=3 matches the tablet's high-DPI panel (Hyprland scale 3.2) closely.
+export GDK_BACKEND=x11
+export GDK_SCALE=3
+export GALLIUM_DRIVER=llvmpipe
+export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+exec /usr/bin/rustdesk "$@"

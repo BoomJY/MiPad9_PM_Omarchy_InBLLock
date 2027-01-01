@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.1.4-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.5-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -65,9 +65,17 @@ flowchart LR
 
 ---
 
+### 统一 fake-systemd 兼容层（v1.1.5）
+
+Android 内核没有 PID namespace，无法运行真实 systemd；本项目提供统一的用户态兼容层 `o3-systemd`（/usr/local/libexec/o3-systemd.py）：
+
+- **统一入口**：systemctl / journalctl / loginctl / 	imedatectl / hostnamectl / localectl / systemd-run / systemd-inhibit / systemd-cat / systemd-notify / usctl / uwsm / uwsm-app / pkexec / akeroot（/usr/local/bin 与 /usr/bin 绝对路径均可路由，原二进制保留为 /usr/bin/*.o3-real）。
+- **真实状态**：单元状态 / 主进程 / InvocationID / OOMPolicy / ExecStart（show / status / list-units / is-active / is-enabled / is-failed），system 与 user 双作用域；JSONL 结构化日志与 journalctl -u/-t/-f/-o short|json|cat；瞬时服务、--wait、--scope，以及 --on-active / --on-calendar 定时器（list-timers --output=json 兼容 Omarchy 提醒）。
+- **logind & D-Bus**：o3-logind-daemon 提供完整 org.freedesktop.login1（Manager / Seat / Session / User、Inhibit / ListInhibitors、PrepareForSleep 信号、锁定/挂起委托；拒绝 poweroff / reboot）；systemd-inhibit 真实持有 inhibitor fd；修复 Exec=/bin/false 的 D-Bus 激活（login1 / owlyd / bluez）。
+- **兼容保留**：Omdrop 的 irdrop-receiver.service / omdrop-* 单元仍路由到原有 o3-omdrop-systemd.py；重启/关机继续拦截，suspend 继续走 o3-suspend，核心会话管道（pipewire / wireplumber / 系统守护进程）不会被 systemctl 误停。
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.1.4**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.4.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+1. 前往 [**Releases · v1.1.5**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.5.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
 2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell

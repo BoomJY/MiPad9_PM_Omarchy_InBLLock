@@ -1,0 +1,4 @@
+#!/bin/bash
+# Unified platform frontend: routes pkexec through o3-systemd (Omdrop helpers,
+# passwordless sudo when available, otherwise real pkexec fallback).
+exec /usr/bin/python3 /usr/local/libexec/o3-systemd.py "$(basename "$0")" "$@"

@@ -1,21 +1,3 @@
 #!/bin/bash
-# systemd-run / uwsm-app - stand-ins for two systemd-session launchers.
-#
-# The Omarchy desktop in this container runs without systemd (the session is started by
-# o3-drm-session), but several Omarchy scripts start apps through "systemd-run --user ..." or
-# "uwsm-app -- app ...". Both refuse to run without a user bus. Installed under both names, this
-# script accepts their options and simply runs the command in the foreground, which is what a
-# scope or an app unit would effectively do for these callers.
-# usage: systemd-run [options] COMMAND [args...]   |   uwsm-app [options] COMMAND [args...]
-# Options that take their value as a separate argument are skipped together with it; everything
-# else that starts with "-" is dropped. The command begins at the first bare word or after "--".
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --) shift; break ;;
-    --unit|-u|--property|-p|--description|--working-directory|-E|-G|-S|-T|-N) shift 2 ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-[ $# -gt 0 ] || { echo "$(basename "$0"): no command given" >&2; exit 1; }
-exec "$@"
+# Unified fake-systemd frontend (o3-systemd compatibility layer).
+exec /usr/bin/python3 /usr/local/libexec/o3-systemd.py "$(basename "$0")" "$@"

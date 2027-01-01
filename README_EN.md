@@ -6,7 +6,7 @@
 **Full Hardware Bridges · One-Click Dual-OS Switcher · Local LLM Scripts · Standalone 4-CU NPU Engine**
 
 [![Status](https://img.shields.io/badge/Status-Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.1.4-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.5-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/Device-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#1-prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#4-local-llm--npu-benchmarks)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -62,9 +62,17 @@ flowchart LR
 
 ---
 
+### Unified fake-systemd Compatibility Layer (v1.1.5)
+
+Android's kernel has no PID namespaces, so real systemd cannot run here. This release adds **`o3-systemd`** (/usr/local/libexec/o3-systemd.py), a unified user-space compatibility layer:
+
+- **Unified frontends**: systemctl, journalctl, loginctl, 	imedatectl, hostnamectl, localectl, systemd-run, systemd-inhibit, systemd-cat, systemd-notify, usctl, uwsm, uwsm-app, pkexec, akeroot (both /usr/local/bin and /usr/bin absolute-path wrappers; original binaries preserved as /usr/bin/*.o3-real).
+- **Real unit state**: show / status / list-units / is-active / is-enabled / is-failed with live MainPID, InvocationID, OOMPolicy, ExecStart for both system and user scopes; structured JSONL journal with journalctl -u/-t/-f/-o short|json|cat; transient services, --wait, --scope, and --on-active / --on-calendar timers (list-timers --output=json, compatible with Omarchy reminders).
+- **logind & D-Bus**: o3-logind-daemon implements org.freedesktop.login1 (Manager / Seat / Session / User, Inhibit / ListInhibitors, PrepareForSleep signal, lock/suspend delegation; poweroff/reboot refused); systemd-inhibit holds a real inhibitor fd; D-Bus activation fixed for Exec=/bin/false services (login1 / owlyd / bluez).
+- **Preserved behavior**: Omdrop's irdrop-receiver.service / omdrop-* units still route to the original o3-omdrop-systemd.py; reboot/poweroff remain blocked, suspend still delegates to o3-suspend, and core session plumbing (pipewire / wireplumber / system daemons) is never restarted or stopped by systemctl.
 ## 2. ⚡ One-Click Release Deployment
 
-1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.1.4.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.1.4**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
+1. Download **`MiPad9_PM_Omarchy_InBLLock-v1.1.5.zip`** and **`OmarchySwitch.apk`** from [**Releases · v1.1.5**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) and extract them into the same folder.
 2. Connect your temp-rooted tablet (Wi-Fi connected, `≥ 14 GB` free on `/data`) and run the installer. If `/data/local/omarchy/rootfs.img` is not yet present on the tablet, it automatically runs `build-rootfs` to build a clean, sanitized image directly on the tablet from official ArchLinuxARM + Omarchy mirrors (~15–35 min, zero prebuilt image download):
    ```powershell
    # Windows PowerShell

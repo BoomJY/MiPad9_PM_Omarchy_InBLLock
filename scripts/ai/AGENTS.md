@@ -1,6 +1,6 @@
 # Xiaomi Pad 9 Pro Max (XRING O3) — Omarchy Container
 
-You are in an **ArchLinuxARM (`aarch64`) chroot** on **Android 17 (locked BL, temp KernelSU root)** — no `systemd`, no PID namespace, no CUDA/NVIDIA. Logs: `/run/o3-logs/`. Storage: `~/Games`, `~/HyperOS`.
+You are in an **ArchLinuxARM (`aarch64`) chroot** on **Android 17 (locked BL, temp KernelSU root)** — no real `systemd`, no PID namespace, no CUDA/NVIDIA. A unified **fake-systemd compatibility layer** (`o3-systemd` at `/usr/local/libexec/o3-systemd.py`, fronted by `/usr/local/bin/{systemctl,journalctl,loginctl,timedatectl,hostnamectl,localectl,systemd-run,systemd-inhibit,systemd-cat,systemd-notify,busctl,uwsm,uwsm-app,pkexec}` and `/usr/bin` wrappers) provides unit state/journal/loginctl/timers/login1 D-Bus emulation. Logs: `/run/o3-logs/`. Storage: `~/Games`, `~/HyperOS`.
 
 ## Hard Safety Rules
 1. **NEVER toggle DPMS** (`hyprctl dispatch dpms off`, `wlopm`) — leaves DSI black until reboot. Use `/home/droid/.local/bin/o3-screen-toggle` or `/sys/class/backlight/panel0-backlight/brightness`.

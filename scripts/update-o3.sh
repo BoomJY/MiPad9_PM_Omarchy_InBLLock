@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.4
+# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.5
 # Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
 # Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless --include-hypr).
 # Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
@@ -53,10 +53,19 @@ for b in o3-audio-bridge o3-mic-bridge o3-gaze-detect; do
 done
 
 for b in o3-bluez-shim o3-vkbd o3-osk o3-osk-watch wvkbd-mobintl o3-llm o3-small-ctl.py o3-small-models omarchy-osk-toggle o3-hub \
-         o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p; do
+         o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p \
+         systemctl journalctl loginctl timedatectl hostnamectl localectl systemd-run systemd-inhibit \
+         systemd-cat systemd-notify uwsm uwsm-app pkexec fakeroot busctl \
+         o3-logind-daemon o3-dbus-activate o3-rustdesk-service rustdesk; do
   [ -f "$ROOT/prebuilt/rootfs/usr/local/bin/$b" ] && \
     "${ADB[@]}" push "$ROOT/prebuilt/rootfs/usr/local/bin/$b" "$STAGE/scripts/$b" >/dev/null
 done
+[ -f "$ROOT/prebuilt/rootfs/usr/local/libexec/o3-systemd.py" ] && \
+  "${ADB[@]}" push "$ROOT/prebuilt/rootfs/usr/local/libexec/o3-systemd.py" "$STAGE/scripts/o3-systemd.py" >/dev/null
+[ -f "$ROOT/prebuilt/rootfs/usr/local/libexec/o3-omdrop-systemd.py" ] && \
+  "${ADB[@]}" push "$ROOT/prebuilt/rootfs/usr/local/libexec/o3-omdrop-systemd.py" "$STAGE/scripts/o3-omdrop-systemd.py" >/dev/null
+[ -f "$ROOT/prebuilt/rootfs/usr/local/lib/rustdesk-o3/fake-o3-logind.py" ] && \
+  "${ADB[@]}" push "$ROOT/prebuilt/rootfs/usr/local/lib/rustdesk-o3/fake-o3-logind.py" "$STAGE/scripts/fake-o3-logind.py" >/dev/null
 [ -f "$ROOT/prebuilt/rootfs/usr/local/lib/o3-tablet/touch-gestures.py" ] && \
   "${ADB[@]}" push "$ROOT/prebuilt/rootfs/usr/local/lib/o3-tablet/touch-gestures.py" "$STAGE/scripts/touch-gestures.py" >/dev/null
 for lib in libo3_panvk_dxvk_compat.so libo3_sysvipc.so libo3_vk_divisor_compat.so o3-aq-drm-shim.so; do
@@ -203,6 +212,14 @@ for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesc
          o3-game-boost o3-steam o3-steam-setup panvk-run panvk-linux-steam venus-rt-run o3-gamescope-1080p; do
   inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
 done
+for f in systemctl journalctl loginctl timedatectl hostnamectl localectl systemd-run systemd-inhibit \
+         systemd-cat systemd-notify uwsm uwsm-app pkexec fakeroot busctl \
+         o3-logind-daemon o3-dbus-activate o3-rustdesk-service rustdesk; do
+  inst "$STAGE/scripts/$f" "$R/usr/local/bin/$f" 755 "0:0"
+done
+inst "$STAGE/scripts/o3-systemd.py" "$R/usr/local/libexec/o3-systemd.py" 755 "0:0"
+inst "$STAGE/scripts/o3-omdrop-systemd.py" "$R/usr/local/libexec/o3-omdrop-systemd.py" 755 "0:0"
+inst "$STAGE/scripts/fake-o3-logind.py" "$R/usr/local/lib/rustdesk-o3/fake-o3-logind.py" 755 "0:0"
 inst "$STAGE/scripts/touch-gestures.py" "$R/usr/local/lib/o3-tablet/touch-gestures.py" 755 "0:0"
 inst "$STAGE/scripts/libo3_panvk_dxvk_compat.so" "$R/usr/local/lib/libo3_panvk_dxvk_compat.so" 755 "0:0"
 inst "$STAGE/scripts/libo3_sysvipc.so" "$R/usr/local/lib/libo3_sysvipc.so" 755 "0:0"

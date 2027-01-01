@@ -1,0 +1,3 @@
+#!/bin/bash
+# Unified org.freedesktop.login1 D-Bus daemon (system bus, root).
+exec /usr/bin/python3 /usr/local/libexec/o3-systemd.py _login1-daemon "$@"
