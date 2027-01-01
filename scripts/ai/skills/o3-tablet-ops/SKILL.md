@@ -17,7 +17,7 @@ Use this skill when inspecting or controlling tablet hardware, diagnosing deskto
   ```bash
   /usr/local/bin/o3-shell-restart
   ```
-  (Never spawn raw `quickshell` without Venus env; `/usr/local/bin/o3-launch-shell` enforces a `flock` singleton lock to prevent duplicate bars. If restarting from Android host root, **must** wrap with `nsenter -t $(pidof Hyprland) -m -- chroot ...` so Quickshell stays in Hyprland's `suid` mount namespace — otherwise Dock-launched Chromium `chrome-sandbox` fails under Android's `nosuid` `/data`!)
+  (Never spawn raw `quickshell` without Venus env; `/usr/local/bin/o3-launch-shell` enforces a `flock` singleton lock and refuses to launch outside Hyprland's private mount namespace. `/usr/local/bin/o3-shell-restart` is safe from inside the session, over SSH, or as root — it automatically re-execs via `nsenter -t $(pidof Hyprland) -m -r` into Hyprland's mount namespace and verifies `/dev/shm` is writable, so screenshot (`omasnap`) and Electron/VSCode launch from the shell don't hit the host namespace's root-only `/dev/shm`.)
 - **Reload Hyprland**:
   ```bash
   hyprctl reload

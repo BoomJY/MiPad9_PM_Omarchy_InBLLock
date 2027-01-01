@@ -1,4 +1,4 @@
-# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.3
+# One-click deploy script (Windows PowerShell) for MiPad9_PM_Omarchy_InBLLock Release v1.1.4
 # Usage: .\scripts\install.ps1 [-Serial <ADB_SERIAL>] [-Rootfs <local.img|.img.zst>] [-SkipRootfs]
 param(
   [string]$Serial = $env:ADB_SERIAL,

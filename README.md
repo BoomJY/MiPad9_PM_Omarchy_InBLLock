@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.1.3-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.4-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.1.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.3.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+1. 前往 [**Releases · v1.1.4**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.4.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
 2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell
@@ -244,6 +244,7 @@ o3-steam-setup
 - **🔋 电源管理**：顶栏电池图标可切换 `power-saver / balanced / performance`（由 `o3-powerd` 控制 CPU `xres` 阈值、`gpufreq_core` 动态策略与 Wi-Fi 省电；`performance` 档将 GPU 地板维持在 `854 MHz`、上限 `1593.6 MHz`，避免 3.4K@120Hz 合成降低到 238 MHz 待机档，实测帧吞吐 +3.5%）；熄屏（`Super+Shift+L` / 电源键）自动临时切 `power-saver`、亮屏恢复。**电源键/锁屏状态统一**：`o3-screen-toggle` 与 `omarchy-brightness-display` 共用 `/tmp/o3_screen_state` 等状态，按下电源键只熄屏锁屏一次，不会先黑屏又被锁屏界面重新点亮；锁屏页仅在真正触控/按键时亮屏（误触悬停不亮），30 秒无操作后才进入熄屏节能。**官方原装悬浮键盘合盖自动熄屏**：`o3-lid-watch` 监听内核 `xiaomi-hall` 的 `SW_LID` 事件（`o3-drm-session` 自动把 `lid_hall` 切到直接 GPIO IRQ 模式），合上即写 `/tmp/o3_lid_closed` 并调 `o3-screen-toggle off`（锁屏 + 背光 0 + `standby` 节能档，锁屏态下同样可靠熄屏且防误唤醒），打开若此前由合盖熄屏则自动恢复亮度（纯背光控制，不调 DPMS）。仍保留 `mi_thermald` 硬件温控，不建议长时间边充边跑重负载。
 - **⚡ 120W 快充温控解锁**：`o3-fast-charge` 解除 MCA 软件档位限流（`wired_thermal_remove=1`、`cooling_device7` 解除 5A/7 档、`wired_chg_curr` 恢复 22A 上限），恢复 Pad 9 Pro Max 原生 120W 快充能力（`o3-drm-session` 自动拉起守护，支持 `o3-fast-charge status|apply|restore`；硬件 JEITA 电池温度保护与临界温控仍由固件强制生效）。
 - **🖥️ Quickshell Zink / `/run` 丢日志修复**：所有启动路径（`o3-launch-shell`、`/usr/bin/omarchy-launch-shell` 委托补丁、`o3-shell-restart`）自动补齐 `VTEST_SOCKET_NAME=/run/venus/vtest.sock` 等 Venus/Zink 环境变量，避免出现 `ZINK: vkEnumeratePhysicalDevices failed / failed to choose pdev / egl: failed to create dri2 screen`；`/run` tmpfs 由 256M 扩到 512M，`o3-drm-session` 启动清理旧 `quickshell/by-id` 日志并在 `/run/user/1000/hypr/*/hyprland.log` 实际大小超过 16MB 时自动截断（按 `stat -c %s` 字节数检查，修复稀疏文件 `%b` 块数不触发的问题；同时 `o3-aq-drm-shim.so` 从源头消除 Aquamarine 每帧 DRM 错误日志），防止写满 `/run` 导致 Quickshell `No space left on device`。
+- **🧩 Quickshell 会话命名空间防错（截屏报错 / VSCode 启动修复）**：`o3-shell-restart` 在从 SSH/宿主机命名空间调用时会自动通过 `nsenter -t <Hyprland> -m -r` 进入 Hyprland 的私有 mount namespace 再重启 Quickshell，并校验 `/dev/shm` 可写（`1777`），同时修正 `setpriv` 使用 `droid` 的实际 gid；`o3-launch-shell` 在错误的 mount namespace 中会拒绝启动并提示改用 `o3-shell-restart`。这避免了新版 Quickshell 落入 Android 宿主机命名空间（那里 `/dev/shm` 为 `0755 root:root`）导致 `omasnap` 报 `Could not allocate surface capture memory`、以及从顶栏/菜单启动 Electron 应用（VS Code、Chromium）因 `/dev/shm` 权限 `Permission denied` 失败。
 - **🧹 切回 Android 无默认网络修复**：切回 Android 前由 `o3-native` 新增的 `netd_clear_networks()`（在 `zygote` 仍存活时执行 `ndc network destroy`）清理旧 `wlan0` 物理网络映射，并在 `o3-drm-session` / `wifi_stop` 清理 `ip rule pref 9000 lookup main`；避免切回后出现「Wi-Fi 已连上但无默认网络」（与代理无关）。
 - **🎙️ XRING Dive 使用**：顶栏 `Dive` 单击打开设置（模型/provider、连续对话、播报音量等），右键打开文字/语音输入，`SUPER+D` 直接语音；本地小模型由 `o3-llm start-small` 或顶栏 `Local AI` 面板启动。
 - **⌨️ 触控虚拟键盘（wvkbd）**：`o3-osk` + `o3-osk-watch` 自动在点击输入框时弹出停靠式中文键盘，支持悬浮/停靠切换与 `fcitx5` 拼音，`SUPER+K` 手动开关。

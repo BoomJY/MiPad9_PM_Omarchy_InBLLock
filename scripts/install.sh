@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.3
+# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.4
 # Usage: ./scripts/install.sh [ADB_SERIAL] [--rootfs <local.img|.img.zst>] [--skip-rootfs]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.3
+# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.4
 # Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
 # Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless --include-hypr).
 # Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
