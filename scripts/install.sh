@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.2
+# One-click deploy script (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.3
 # Usage: ./scripts/install.sh [ADB_SERIAL] [--rootfs <local.img|.img.zst>] [--skip-rootfs]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -84,6 +84,7 @@ echo "=== [4/6] Installing session, power, proxy, Hyprland & Omarchy plugins ===
 "${ADB[@]}" push "$ROOT/scripts/o3-screen-toggle" /data/local/tmp/o3-screen-toggle
 "${ADB[@]}" push "$ROOT/scripts/o3-lid-watch" /data/local/tmp/o3-lid-watch
 "${ADB[@]}" push "$ROOT/scripts/o3-idle-guard" /data/local/tmp/o3-idle-guard
+"${ADB[@]}" push "$ROOT/scripts/o3-mem-guard" /data/local/tmp/o3-mem-guard
 "${ADB[@]}" push "$ROOT/scripts/o3-auto-brightness" /data/local/tmp/o3-auto-brightness
 "${ADB[@]}" push "$ROOT/scripts/o3-fast-charge" /data/local/tmp/o3-fast-charge
 "${ADB[@]}" push "$ROOT/scripts/o3-start-owed" /data/local/tmp/o3-start-owed
@@ -152,6 +153,7 @@ fi
   mv /data/local/tmp/o3-screen-toggle \"\$R/home/droid/.local/bin/o3-screen-toggle\"
   mv /data/local/tmp/o3-lid-watch \"\$R/home/droid/.local/bin/o3-lid-watch\"
   mv /data/local/tmp/o3-idle-guard \"\$R/home/droid/.local/bin/o3-idle-guard\"
+  mv /data/local/tmp/o3-mem-guard \"\$R/usr/local/bin/o3-mem-guard\"
   mv /data/local/tmp/o3-auto-brightness \"\$R/usr/local/bin/o3-auto-brightness\"
   mv /data/local/tmp/o3-fast-charge \"\$R/usr/local/bin/o3-fast-charge\"
   mv /data/local/tmp/o3-start-owed \"\$R/home/droid/.local/bin/o3-start-owed\"
@@ -169,7 +171,7 @@ fi
   mv /data/local/tmp/o3-shell-restart \"\$R/usr/local/bin/o3-shell-restart\"
   mkdir -p \"\$R/etc/profile.d\"
   mv /data/local/tmp/o3-venus.sh \"\$R/etc/profile.d/o3-venus.sh\"
-  chmod 755 \"\$R/usr/local/bin/o3-patch-omarchy\" \"\$R/usr/local/bin/o3-launch-shell\" \"\$R/usr/local/bin/o3-shell-restart\" \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\" \"\$R/usr/local/bin/o3-fast-charge\"
+  chmod 755 \"\$R/usr/local/bin/o3-patch-omarchy\" \"\$R/usr/local/bin/o3-launch-shell\" \"\$R/usr/local/bin/o3-shell-restart\" \"\$R/usr/bin/omarchy-brightness-display\" \"\$R/usr/local/bin/o3-kbd-backlight\" \"\$R/usr/bin/omarchy-brightness-keyboard\" \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\" \"\$R/usr/local/bin/o3-auto-brightness\" \"\$R/usr/local/bin/o3-fast-charge\" \"\$R/usr/local/bin/o3-mem-guard\"
   chmod 644 \"\$R/etc/profile.d/o3-venus.sh\"
   chown 1000:982 \"\$R/home/droid/.local/bin/o3-screen-toggle\" \"\$R/home/droid/.local/bin/o3-lid-watch\" \"\$R/home/droid/.local/bin/o3-idle-guard\" \"\$R/home/droid/.local/bin/o3-start-owed\"
   mv /data/local/tmp/o3-switch-android.desktop \"\$R/home/droid/.local/share/applications/o3-switch-android.desktop\"

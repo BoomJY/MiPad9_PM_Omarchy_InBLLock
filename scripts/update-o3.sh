@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.2
+# Incremental o3-only updater (Linux / macOS) for MiPad9_PM_Omarchy_InBLLock Release v1.1.3
 # Updates ONLY o3-* scripts, plugins, audio/mic bridges, built-in AI AGENTS.md & skills, and host controller.
 # Preserves rootfs.img, personal files, themes, Wi-Fi, FlClash, opencode.json, and ~/.config/hypr/*.lua (unless --include-hypr).
 # Works both when the tablet is in Android AND while Omarchy desktop is actively running (hot-restarts o3-* daemons).
@@ -39,7 +39,7 @@ STAGE="/data/local/tmp/o3_upd"
 
 for f in o3-native o3-hypr-launch o3-exit o3-drm-session \
          o3-powerd o3-dolby powerprofilesctl flclash \
-         o3-screen-toggle o3-lid-watch o3-idle-guard \
+         o3-screen-toggle o3-lid-watch o3-idle-guard o3-mem-guard \
          o3-auto-brightness o3-fast-charge o3-start-owed \
          o3-kbd-backlight omarchy-brightness-keyboard omarchy-brightness-display \
          o3-patch-omarchy o3-launch-shell o3-shell-restart \
@@ -47,7 +47,7 @@ for f in o3-native o3-hypr-launch o3-exit o3-drm-session \
   [ -f "$ROOT/scripts/$f" ] && "${ADB[@]}" push "$ROOT/scripts/$f" "$STAGE/scripts/$f" >/dev/null
 done
 
-for b in o3-audio-bridge o3-mic-bridge; do
+for b in o3-audio-bridge o3-mic-bridge o3-gaze-detect; do
   [ -f "$ROOT/prebuilt/rootfs/home/droid/.local/bin/$b" ] && \
     "${ADB[@]}" push "$ROOT/prebuilt/rootfs/home/droid/.local/bin/$b" "$STAGE/scripts/$b" >/dev/null
 done
@@ -79,7 +79,7 @@ for lf in start_small_models.sh stop_llama_server.sh; do
     "${ADB[@]}" push "$ROOT/llm_deploy/$lf" "$STAGE/$lf" >/dev/null
 done
 
-for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge; do
+for rel in audio/o3_aidl_audio_sink audio/o3_aidl_audio_source bluetooth/o3_aidl_bt_bridge camera/o3_cam_bridge fingerprint/o3_aidl_fp_bridge sensors/o3_sensor_bridge npu/o3_npu_sidecar; do
   [ -f "$ROOT/prebuilt/host/$rel" ] && "${ADB[@]}" push "$ROOT/prebuilt/host/$rel" "$STAGE/host/${rel##*/}" >/dev/null
 done
 
@@ -173,6 +173,17 @@ if [ "$LIVE" = "0" ]; then
   done
 fi
 
+# Update / restart resident NPU sidecar (host namespace) even while Omarchy is live
+if [ -f "$STAGE/host/o3_npu_sidecar" ]; then
+  pkill -x o3_npu_sidecar 2>/dev/null || true
+  sleep 0.3
+  cp "$STAGE/host/o3_npu_sidecar" "$B/o3_npu_sidecar"
+  chmod 755 "$B/o3_npu_sidecar"
+  if [ -f "$B/games/models/lfm25-vl-450m/lfm_mmproj_o3npu.bin" ]; then
+    LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib64/hw setsid "$B/o3_npu_sidecar" "$B/games/models/lfm25-vl-450m/lfm_mmproj_o3npu.bin" >> "$B/logs/o3_npu_sidecar.log" 2>&1 < /dev/null &
+  fi
+fi
+
 inst() {
   src="$1"; dst="$2"; mode="$3"; owner="$4"
   [ -f "$src" ] || return 0
@@ -185,7 +196,7 @@ inst() {
 
 for f in o3-hypr-launch o3-exit o3-drm-session o3-powerd o3-dolby powerprofilesctl flclash \
          o3-auto-brightness o3-fast-charge o3-kbd-backlight o3-patch-omarchy \
-         o3-launch-shell o3-shell-restart \
+         o3-launch-shell o3-shell-restart o3-mem-guard \
          o3-bluez-shim o3-vkbd o3-osk o3-osk-watch wvkbd-mobintl \
          o3-llm o3-small-ctl.py o3-small-models \
          omarchy-osk-toggle o3-hub \
@@ -233,7 +244,7 @@ for f in omarchy-brightness-keyboard omarchy-brightness-display; do
   fi
 done
 
-for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed o3-audio-bridge o3-mic-bridge; do
+for f in o3-screen-toggle o3-lid-watch o3-idle-guard o3-start-owed o3-audio-bridge o3-mic-bridge o3-gaze-detect; do
   inst "$STAGE/scripts/$f" "$R/home/droid/.local/bin/$f" 755 "1000:982"
 done
 inst "$STAGE/scripts/o3-switch-android.desktop" "$R/home/droid/.local/share/applications/o3-switch-android.desktop" 644 "1000:982"
@@ -315,6 +326,8 @@ if [ "$LIVE" = "1" ]; then
   pkill -f '[o]3-auto-brightness' 2>/dev/null || true
   pkill -f '[o]3-audio-bridge' 2>/dev/null || true
   pkill -f '[o]3-mic-bridge' 2>/dev/null || true
+  pkill -f '[o]3-gaze-detect' 2>/dev/null || true
+  pkill -f '[o]3-mem-guard' 2>/dev/null || true
   pkill -f '[o]3-bluez-shim' 2>/dev/null || true
   pkill -f '[o]3-osk-watch' 2>/dev/null || true
   pkill -f '[d]ive_daemon.py' 2>/dev/null || true
@@ -326,6 +339,12 @@ if [ "$LIVE" = "1" ]; then
   nsenter -t "$HPID" -m -- chroot "$R" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/bin /bin/bash -c '
     if [ -x /usr/local/bin/o3-powerd ]; then
       setsid /usr/local/bin/o3-powerd >>/run/o3-logs/powerd.log 2>&1 </dev/null &
+    fi
+    if [ -x /usr/local/bin/o3-mem-guard ]; then
+      setsid /usr/local/bin/o3-mem-guard >>/run/o3-logs/mem-guard.err 2>&1 < /dev/null &
+    fi
+    if [ -x /home/droid/.local/bin/o3-gaze-detect ]; then
+      setsid /home/droid/.local/bin/o3-gaze-detect --face /home/droid/.local/share/o3-gaze/haarcascade_frontalface_default.xml --eye /home/droid/.local/share/o3-gaze/haarcascade_eye.xml --socket /run/o3-cam/cam.sock --state /run/o3-cam/gaze_state.json --size 320x240 --interval-ms 1500 --slow-interval-ms 2500 --pace-ms 900 --idle-sleep 30 --daemon >>/run/o3-logs/gaze.log 2>&1 < /dev/null &
     fi
     if [ -x /home/droid/.local/bin/o3-lid-watch ]; then
       setsid env -i HOME=/home/droid USER=droid LOGNAME=droid XDG_RUNTIME_DIR=/run/user/1000 OMARCHY_PATH=/usr/share/omarchy PATH=/usr/share/omarchy/bin:/home/droid/.local/bin:/usr/local/bin:/usr/bin:/bin /home/droid/.local/bin/o3-lid-watch >>/run/o3-logs/lid-watch.log 2>&1 </dev/null &

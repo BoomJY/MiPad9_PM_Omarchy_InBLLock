@@ -23,6 +23,7 @@ BarWidget {
   property bool running: false
   property bool busy: false
   property bool npuRunning: false
+  property bool npuSidecar: false
   property bool npuBusy: false
   property bool smallRouter: false
   property bool smallVision: false
@@ -75,6 +76,7 @@ BarWidget {
       if (!d) return
       root.running = !!d.running
       root.npuRunning = !!d.npu_running
+      root.npuSidecar = !!d.npu_sidecar
       root.serverPid = Number(d.pid || 0)
       root.activeModel = String(d.model || "")
       root.activeAlias = String(d.alias || "")
@@ -297,6 +299,7 @@ BarWidget {
           ? ("本地小模型: 0.8B路由=" + (root.smallRouter ? "ON" : "OFF") + " · 450M视觉=" + (root.smallVision ? "ON" : "OFF") + " · 1B快答=" + (root.smallCpm ? "ON" : "OFF")
              + "\n主模型: " + (root.running ? (root.activeModel + " (:8080)") : "停止")
              + (root.npuRunning ? "\nNPU 副驾: 运行中 (:8081)" : "")
+             + (root.npuSidecar ? "\nNPU 视觉侧车: 就绪" : "")
              + "\n左键: 管理/启动 ≤1B 小模型")
           : (root.npuRunning
               ? "NPU 副驾运行中 (:8081 · 空闲 0% CPU)\n左键: 打开控制面板"

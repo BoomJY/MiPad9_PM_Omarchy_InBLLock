@@ -6,7 +6,7 @@
 **裸金属 Direct-DRM 运行官方 Omarchy `v4.6.3` · 全硬件桥接 · 双系统一键切换 · 本地大模型 & 独立 4-CU NPU 引擎**
 
 [![Status](https://img.shields.io/badge/状态-持续优化中_Active_WIP-ff6b6b?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock)
-[![Release](https://img.shields.io/badge/Release-v1.1.2-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.3-7aa2f7?style=for-the-badge)](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest)
 [![Device](https://img.shields.io/badge/设备-Xiaomi_Pad_9_Pro_Max_(yingtian)-bb9af7?style=for-the-badge)](#一必要条件prerequisites)
 [![SoC](https://img.shields.io/badge/SoC-XRING_O3_10--Core_%7C_Mali--G2--Ultra--NX_%7C_4--CU_NPU-7dcfff?style=for-the-badge)](#三本地大模型实测总表)
 [![License](https://img.shields.io/badge/License-GPL--3.0_%2B_Commercial-9ece6a?style=for-the-badge)](LICENSE)
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 二、⚡ Release 下载一键部署（推荐）
 
-1. 前往 [**Releases · v1.1.2**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.2.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
+1. 前往 [**Releases · v1.1.3**](https://github.com/BoomJY/MiPad9_PM_Omarchy_InBLLock/releases/latest) 下载 **`MiPad9_PM_Omarchy_InBLLock-v1.1.3.zip`** 与 **`OmarchySwitch.apk`**，解压到同一目录。
 2. 连接已开启临时 root 并连好 Wi-Fi 的平板（`/data` 需至少 `14 GB` 可用空间），直接执行一键安装脚本。若平板上尚无 `/data/local/omarchy/rootfs.img`，脚本会**自动调用 `build-rootfs` 在平板本机现场构建**（PC 拉取官方 ~791 MB ArchLinuxARM 基础包并按镜像 `.md5` 校验 → 推至平板 → 平板直连清华 ArchLinuxARM 源与 `pkgs.omarchy.org/stable` 安装并打包 48 GB 稀疏镜像，全程无需下载大镜像，约 15–35 分钟）：
 
 ```powershell
@@ -123,7 +123,7 @@ chmod +x scripts/install.sh scripts/build-rootfs.sh scripts/update-o3.sh
 | Direct-DRM Omarchy `v4.6.3` | ✅ | `3408×2272@120Hz`、`start-hyprland` 看门狗拉起（无警告）、触摸/键盘/默认关闭高耗电动画屏保（5 分钟自动锁屏） / `wechat-bin` |
 | 扬声器 & 麦克风（含杜比全景声） | ✅ | `o3_aidl_audio_sink.c` (`:4714`) 原生接入小米/杜比 **Dolby Atmos (`DAX3_3.14.0.8_r1` / `libswdapaidl.so`)** 与 `speaker_landscape` 8 扬声器原厂调音（空闲自动 `dolby.STOP` + `HAL STANDBY`，支持 `--no-dolby` 回退）；`o3_aidl_audio_source.c` (`:4715`) + PipeWire；`o3-audio-bridge` / `o3-mic-bridge` 按需事件驱动唤醒 |
 | 蓝牙 / 指纹 / 摄像头 / 传感器 | ✅ | `o3_aidl_bt_bridge` (`:4716`) + `o3-bluez-shim` / `o3_aidl_fp_bridge` / `o3_cam_bridge` (`1080p NV12`, `O3RQ` 低分辨率快照) / `o3_sensor_bridge` (AIDL V3 `ISensors` 光感) |
-| 顶栏状态插件 | ✅ | `o3.android`（顶栏显示 **HyperOS**，二次确认切回 HyperOS）、`o3.camera`、`o3.power`（直接读 sysfs 电池/充电功率/温度）、`o3.steam`（PanVK Steam 快捷启动）、`o3.llm`（本地小模型控制面板）、`o3.dive`（XRING Dive 助手）、`o3.hub`（控制中心）；`FlClash` 固定于 `omarchy.tray` 托盘 |
+| 顶栏状态插件 | ✅ | `o3.android`（顶栏显示 **HyperOS**，二次确认切回 HyperOS）、`o3.camera`、`o3.power`（直接读 sysfs 电池/充电功率/温度）、`o3.steam`（PanVK Steam 快捷启动）、`o3.llm`（本地小模型控制面板 / NPU 视觉侧车状态）、`o3.dive`（XRING Dive 助手）、`o3.hub`（控制中心）；`FlClash` 固定于 `omarchy.tray` 托盘 |
 | 电源管理 | ✅ | `o3-powerd` v2（33 节点精细调优 CPU `xres` + GPU 频限/轮询 + Wi-Fi 省电）+ `powerprofilesctl` 接入顶栏电池面板，支持 `power-saver / balanced / performance` 及熄屏专属 `standby` 档；`o3-lid-watch` 监听 `xiaomi-hall` 官方原装悬浮键盘合盖 `SW_LID` 自动熄屏锁屏/开盖亮屏 |
 | 自动亮度 / 眼神提亮 / 防锁屏 | ✅ | `o3_sensor_bridge`（SIP3635 ALS）+ `o3-auto-brightness`（环境光平滑曲线 + 注视 +18% + 无人 12s 降至 5% 节能 + 锁屏节能）+ `o3-gaze-detect`（Haar 低功耗限帧人脸/眼部检测）+ `o3-idle-guard`（任务运行期间抑制自动锁屏）；`o3-mem-guard` 只读内存监控（每 10s 采样 `MemAvailable`/swap/zram/slab/`oom_kill` 到 `/run/o3-logs/mem-guard.log`，低内存或 OOM 时记录 top-RSS 与 slab 明细） |
 | 官方原装悬浮键盘背光 | ✅ | `o3-kbd-backlight` 通过 `/dev/nanodev0` 控制官方原装悬浮键盘（Nanosic MCU）背光 0–100%，接管 `omarchy-brightness-keyboard`（Fn 背光键 / `Ctrl`+亮度键 / 锁屏关灯与唤醒恢复 + OSD） |
